@@ -1,0 +1,16 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="tst_bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FF7043"/>
+      <stop offset="100%" stop-color="#C62828"/>
+    </linearGradient>
+    <linearGradient id="tst_chk" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#66BB6A"/>
+      <stop offset="100%" stop-color="#2E7D32"/>
+    </linearGradient>
+  </defs>
+  <rect x="9" y="8" width="30" height="34" rx="4" fill="url(#tst_bg)" stroke="#7F1D1D" stroke-width="1.5"/>
+  <rect x="13" y="13" width="22" height="25" rx="2" fill="#FFFFFF"/>
+  <rect x="17" y="4" width="14" height="7" rx="2.5" fill="#90A4AE" stroke="#455A64" stroke-width="1.4"/>
+  <path d="M17 26 L22 31 L32 19" fill="none" stroke="url(#tst_chk)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>

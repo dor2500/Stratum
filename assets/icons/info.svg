@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="inf_bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#42A5F5"/>
+      <stop offset="100%" stop-color="#1565C0"/>
+    </linearGradient>
+  </defs>
+  <circle cx="24" cy="24" r="19" fill="url(#inf_bg)" stroke="#0D47A1" stroke-width="2"/>
+  <circle cx="24" cy="14" r="2.8" fill="#FFFFFF"/>
+  <rect x="21.5" y="20" width="5" height="16" rx="2.5" fill="#FFFFFF"/>
+</svg>

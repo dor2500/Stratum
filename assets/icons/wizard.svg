@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="wiz_wand" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#5C6BC0"/>
+      <stop offset="100%" stop-color="#283593"/>
+    </linearGradient>
+  </defs>
+  <path d="M8 40 L31 17" stroke="#1A237E" stroke-width="7.5" stroke-linecap="round"/>
+  <path d="M8 40 L31 17" stroke="url(#wiz_wand)" stroke-width="5" stroke-linecap="round"/>
+  <path d="M26 22 L31 17" stroke="#FFF8E1" stroke-width="5" stroke-linecap="round"/>
+  <path d="M34 5 L35.8 10.2 L41 12 L35.8 13.8 L34 19 L32.2 13.8 L27 12 L32.2 10.2 Z" fill="#FFD54F" stroke="#F57F17" stroke-width="1"/>
+  <path d="M18 6 L19 9 L22 10 L19 11 L18 14 L17 11 L14 10 L17 9 Z" fill="#FFEB3B"/>
+  <path d="M39 24 L40 27 L43 28 L40 29 L39 32 L38 29 L35 28 L38 27 Z" fill="#FFEB3B"/>
+</svg>

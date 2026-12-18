@@ -1,0 +1,21 @@
+[package]
+name = "stratum-core"
+description = "Stratum archive engine: read, extract, test, create and modify ZIP / 7Z / TAR / RAR archives."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+zip = "9.10"
+sevenz-rust2 = { version = "0.28", features = ["aes256", "compress"] }
+tar = "0.4"
+flate2 = "1.1"
+bzip2 = "0.6"
+liblzma = "0.4"
+unrar = "0.5"
+chrono = "0.4"
+thiserror = "2"
+crc32fast = "1.5"
+
+[dev-dependencies]
+tempfile = "3"

@@ -1,0 +1,12 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
+  <defs>
+    <linearGradient id="cmt_bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#FFF59D"/>
+      <stop offset="100%" stop-color="#FBC02D"/>
+    </linearGradient>
+  </defs>
+  <path d="M8 8 H40 C42.2 8 44 9.8 44 12 V31 C44 33.2 42.2 35 40 35 H20 L11 43 V35 H8 C5.8 35 4 33.2 4 31 V12 C4 9.8 5.8 8 8 8 Z" fill="url(#cmt_bg)" stroke="#B28704" stroke-width="1.8"/>
+  <rect x="11" y="15" width="26" height="3" rx="1.5" fill="#8D6E63"/>
+  <rect x="11" y="21" width="20" height="3" rx="1.5" fill="#8D6E63"/>
+  <rect x="11" y="27" width="14" height="3" rx="1.5" fill="#8D6E63"/>
+</svg>

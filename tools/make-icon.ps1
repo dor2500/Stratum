@@ -1,88 +1,91 @@
-<#
-.SYNOPSIS
-    Draws the Stratum icon (three stacked layers on a rounded tile) and writes the .ico used by
-    the app plus the PNG logos used by the package manifest. Re-run after changing the design.
-#>
+# Generates Stratum.ico (16, 20, 24, 32, 40, 48, 64, 256) and docs/icon.png from assets/icons/app.svg
+# using a tiny temporary Rust/resvg helper or resvg CLI if available.
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName System.Drawing
-
 $root = Split-Path $PSScriptRoot -Parent
-$appAssets = Join-Path $root 'src\Stratum.App\Assets'
-$pkgAssets = Join-Path $root 'packaging\sparse\Assets'
-New-Item -ItemType Directory -Force $appAssets, $pkgAssets | Out-Null
+$svg = Join-Path $root 'assets\icons\app.svg'
+$icoOut = Join-Path $root 'crates\stratum\res\Stratum.ico'
+$pngOut = Join-Path $root 'docs\icon.png'
+New-Item -ItemType Directory -Path (Split-Path $icoOut) -Force | Out-Null
+New-Item -ItemType Directory -Path (Split-Path $pngOut) -Force | Out-Null
 
-function New-Tile([int]$size) {
-    $bmp = New-Object System.Drawing.Bitmap $size, $size
-    $g = [System.Drawing.Graphics]::FromImage($bmp)
-    $g.SmoothingMode = 'AntiAlias'
-    $g.Clear([System.Drawing.Color]::Transparent)
+# Use a small inline Rust binary in target/icon-gen if resvg CLI isn't installed
+$genDir = Join-Path $root 'target\icon-gen'
+if (-not (Test-Path "$genDir\Cargo.toml")) {
+    New-Item -ItemType Directory -Path "$genDir\src" -Force | Out-Null
+    @"
+[package]
+name = "icon-gen"
+version = "0.1.0"
+edition = "2021"
+[workspace]
+[dependencies]
+resvg = { version = "0.51", default-features = false }
+"@ | Set-Content "$genDir\Cargo.toml"
+    @'
+use std::env;
+use std::fs::{self, File};
+use std::io::Write;
+use std::path::Path;
 
-    $pad = [Math]::Max(1, $size * 0.04)
-    $side = $size - 2 * $pad
-    $radius = $side * 0.24
-    $tile = New-Object System.Drawing.Drawing2D.GraphicsPath
-    $d = 2 * $radius
-    $tile.AddArc($pad, $pad, $d, $d, 180, 90)
-    $tile.AddArc($pad + $side - $d, $pad, $d, $d, 270, 90)
-    $tile.AddArc($pad + $side - $d, $pad + $side - $d, $d, $d, 0, 90)
-    $tile.AddArc($pad, $pad + $side - $d, $d, $d, 90, 90)
-    $tile.CloseFigure()
+fn render_rgba(tree: &resvg::usvg::Tree, size: u32) -> Vec<u8> {
+    let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size).unwrap();
+    let sx = size as f32 / tree.size().width();
+    let sy = size as f32 / tree.size().height();
+    resvg::render(tree, resvg::tiny_skia::Transform::from_scale(sx, sy), &mut pixmap.as_mut());
+    pixmap.take()
+}
 
-    $rect = New-Object System.Drawing.RectangleF $pad, $pad, $side, $side
-    $fill = New-Object System.Drawing.Drawing2D.LinearGradientBrush $rect,
-        ([System.Drawing.Color]::FromArgb(255, 56, 132, 255)),
-        ([System.Drawing.Color]::FromArgb(255, 104, 82, 232)), 55
-    $g.FillPath($fill, $tile)
+fn write_png_from_rgba(rgba: &[u8], size: u32) -> Vec<u8> {
+    let mut pix = resvg::tiny_skia::Pixmap::from_vec(rgba.to_vec(), resvg::tiny_skia::IntSize::from_wh(size, size).unwrap()).unwrap();
+    let _ = &mut pix;
+    pix.encode_png().unwrap()
+}
 
-    # Three layers, each a little narrower and fainter than the one below it.
-    $barHeight = $side * 0.13
-    $gap = $side * 0.075
-    $total = 3 * $barHeight + 2 * $gap
-    $top = $pad + ($side - $total) / 2
-    $widths = 0.36, 0.50, 0.64
-    $alphas = 150, 205, 255
-    for ($i = 0; $i -lt 3; $i++) {
-        $w = $side * $widths[$i]
-        $x = $pad + ($side - $w) / 2
-        $y = $top + $i * ($barHeight + $gap)
-        $r = $barHeight / 2
-        $bar = New-Object System.Drawing.Drawing2D.GraphicsPath
-        $bar.AddArc($x, $y, 2 * $r, 2 * $r, 90, 180)
-        $bar.AddArc($x + $w - 2 * $r, $y, 2 * $r, 2 * $r, 270, 180)
-        $bar.CloseFigure()
-        $brush = New-Object System.Drawing.SolidBrush ([System.Drawing.Color]::FromArgb($alphas[$i], 255, 255, 255))
-        $g.FillPath($brush, $bar)
+fn main() {
+    let args: Vec<String> = env::args().collect();
+    let svg_bytes = fs::read(&args[1]).unwrap();
+    let tree = resvg::usvg::Tree::from_data(&svg_bytes, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default()).unwrap();
+    let sizes: &[u32] = &[16, 20, 24, 32, 40, 48, 64, 256];
+    let mut pngs: Vec<(u32, Vec<u8>)> = Vec::new();
+    for &s in sizes {
+        let rgba = render_rgba(&tree, s);
+        let png = write_png_from_rgba(&rgba, s);
+        if s == 256 && args.len() > 3 {
+            fs::write(&args[3], &png).unwrap();
+        }
+        pngs.push((s, png));
     }
-    $g.Dispose()
-    return $bmp
+
+    // Write ICO with PNG-encoded entries (supported since Windows Vista)
+    let mut out = Vec::new();
+    out.extend_from_slice(&0u16.to_le_bytes()); // reserved
+    out.extend_from_slice(&1u16.to_le_bytes()); // type = ICO
+    out.extend_from_slice(&(pngs.len() as u16).to_le_bytes());
+
+    let mut offset = 6 + pngs.len() * 16;
+    for (s, png) in &pngs {
+        let dim = if *s >= 256 { 0u8 } else { *s as u8 };
+        out.push(dim);
+        out.push(dim);
+        out.push(0); // palette
+        out.push(0); // reserved
+        out.extend_from_slice(&1u16.to_le_bytes()); // planes
+        out.extend_from_slice(&32u16.to_le_bytes()); // bpp
+        out.extend_from_slice(&(png.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(offset as u32).to_le_bytes());
+        offset += png.len();
+    }
+    for (_, png) in &pngs {
+        out.extend_from_slice(png);
+    }
+    let mut f = File::create(Path::new(&args[2])).unwrap();
+    f.write_all(&out).unwrap();
+}
+'@ | Set-Content "$genDir\src\main.rs"
 }
 
-function Get-PngBytes($bmp) {
-    $ms = New-Object System.IO.MemoryStream
-    $bmp.Save($ms, [System.Drawing.Imaging.ImageFormat]::Png)
-    return , $ms.ToArray()
-}
-
-# .ico with PNG-compressed entries.
-$sizes = 16, 24, 32, 48, 64, 256
-$images = foreach ($s in $sizes) { , (Get-PngBytes (New-Tile $s)) }
-$ico = New-Object System.IO.MemoryStream
-$w = New-Object System.IO.BinaryWriter $ico
-$w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]$sizes.Count)
-$offset = 6 + 16 * $sizes.Count
-for ($i = 0; $i -lt $sizes.Count; $i++) {
-    $dim = if ($sizes[$i] -ge 256) { 0 } else { $sizes[$i] }
-    $w.Write([byte]$dim); $w.Write([byte]$dim); $w.Write([byte]0); $w.Write([byte]0)
-    $w.Write([uint16]1); $w.Write([uint16]32)
-    $w.Write([uint32]$images[$i].Length); $w.Write([uint32]$offset)
-    $offset += $images[$i].Length
-}
-foreach ($img in $images) { $w.Write($img) }
-[System.IO.File]::WriteAllBytes((Join-Path $appAssets 'Stratum.ico'), $ico.ToArray())
-
-(New-Tile 44).Save((Join-Path $pkgAssets 'Square44x44Logo.png'))
-(New-Tile 150).Save((Join-Path $pkgAssets 'Square150x150Logo.png'))
-(New-Tile 50).Save((Join-Path $pkgAssets 'StoreLogo.png'))
-(New-Tile 256).Save((Join-Path $root 'docs\icon.png'))
-
-Write-Host 'Icon assets written.'
+$env:PATH += ";$env:USERPROFILE\.cargo\bin"
+Push-Location $genDir
+cargo run --quiet -- $svg $icoOut $pngOut
+Pop-Location
+Write-Host "Generated $icoOut and $pngOut"
