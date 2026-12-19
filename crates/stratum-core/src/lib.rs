@@ -22,6 +22,7 @@ pub mod model;
 pub mod pathsafe;
 pub mod split;
 pub mod tree;
+pub mod tools;
 
 mod archive;
 mod create;

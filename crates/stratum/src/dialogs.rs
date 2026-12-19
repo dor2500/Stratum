@@ -3,17 +3,19 @@
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex};
 
 use stratum_core::{
-    Archive, ArchiveKind, CreateFormat, CreateOptions, Level, OverwriteMode, Progress,
+    Archive, CreateFormat, CreateOptions, Level, OverwriteMode, Progress,
     ReplaceDecision,
 };
 use windows::core::{PCWSTR, PWSTR};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows::Win32::Graphics::Gdi::{
-    GetStockObject, COLOR_BTNFACE, DEFAULT_GUI_FONT, HBRUSH, HFONT, HGDIOBJ,
+    CreateFontW, GetStockObject, CLEARTYPE_QUALITY, CLIP_DEFAULT_PRECIS, COLOR_BTNFACE,
+    DEFAULT_CHARSET, DEFAULT_GUI_FONT, DEFAULT_PITCH, FF_DONTCARE, FW_NORMAL, HBRUSH, HFONT,
+    OUT_DEFAULT_PRECIS,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{EnableWindow, SetFocus};
 use windows::Win32::System::Com::{
@@ -29,7 +31,7 @@ use windows::Win32::UI::Shell::{
     SIGDN_FILESYSPATH,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetClientRect,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
     GetMessageW, GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, MessageBoxW,
     PostMessageW, RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowTextW,
     ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON,
@@ -37,7 +39,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     CBS_DROPDOWN, CBS_DROPDOWNLIST, ES_AUTOHSCROLL, ES_MULTILINE, ES_PASSWORD, ES_WANTRETURN,
     GWLP_USERDATA, HMENU, IDOK, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
     MB_YESNO, MSG, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_SETFONT, WNDCLASSEXW, WS_BORDER,
-    WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN, WS_EX_DLGMODALFRAME, WS_GROUP, WS_HSCROLL, WS_POPUP,
+    WS_CAPTION, WS_CHILD, WS_EX_DLGMODALFRAME, WS_GROUP, WS_HSCROLL, WS_POPUP,
     WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
 
@@ -64,8 +66,56 @@ pub fn set_text(hwnd: HWND, s: &str) {
     }
 }
 
+static DPI: AtomicU32 = AtomicU32::new(96);
+static FONT: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+/// Sets the DPI every dialog is laid out for. Call once the main window exists.
+pub fn set_dpi(dpi: u32) {
+    let dpi = dpi.max(96);
+    if DPI.swap(dpi, Ordering::Relaxed) != dpi || FONT.load(Ordering::Relaxed) == 0 {
+        let face = to_wide("Segoe UI");
+        let height = -((9 * dpi as i32 + 36) / 72);
+        let font = unsafe {
+            CreateFontW(
+                height, 0, 0, 0, FW_NORMAL.0 as i32, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32,
+                PCWSTR(face.as_ptr()),
+            )
+        };
+        FONT.store(font.0 as isize, Ordering::Relaxed);
+    }
+}
+
+/// Current UI DPI.
+pub fn dpi() -> u32 {
+    DPI.load(Ordering::Relaxed)
+}
+
+/// Scales a length given in 96-DPI pixels to the current DPI.
+pub fn sc(v: i32) -> i32 {
+    (v * dpi() as i32 + 48) / 96
+}
+
+/// A Segoe UI font of `points` at the current DPI.
+pub fn font_of_size(points: i32, bold: bool) -> HFONT {
+    let face = to_wide("Segoe UI");
+    let height = -((points * dpi() as i32 + 36) / 72);
+    unsafe {
+        CreateFontW(
+            height, 0, 0, 0, if bold { 600 } else { FW_NORMAL.0 as i32 }, 0, 0, 0, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+            (DEFAULT_PITCH.0 | FF_DONTCARE.0) as u32, PCWSTR(face.as_ptr()),
+        )
+    }
+}
+
 pub fn gui_font() -> HFONT {
-    unsafe { HFONT(GetStockObject(DEFAULT_GUI_FONT).0) }
+    let f = FONT.load(Ordering::Relaxed);
+    if f != 0 {
+        HFONT(f as *mut c_void)
+    } else {
+        unsafe { HFONT(GetStockObject(DEFAULT_GUI_FONT).0) }
+    }
 }
 
 fn set_font(hwnd: HWND, font: HFONT) {
@@ -74,7 +124,7 @@ fn set_font(hwnd: HWND, font: HFONT) {
     }
 }
 
-fn ctrl(
+pub fn ctrl(
     parent: HWND,
     class: &str,
     text: &str,
@@ -95,10 +145,10 @@ fn ctrl(
             PCWSTR(wc.as_ptr()),
             PCWSTR(wt.as_ptr()),
             windows::Win32::UI::WindowsAndMessaging::WINDOW_STYLE(style | WS_CHILD.0 | WS_VISIBLE.0),
-            x,
-            y,
-            w,
-            h,
+            sc(x),
+            sc(y),
+            sc(w),
+            sc(h),
             Some(parent),
             Some(HMENU(id as usize as *mut c_void)),
             None,
@@ -127,9 +177,13 @@ fn register_dialog_class() {
     });
 }
 
-trait ModalHandler {
+pub trait ModalHandler {
     fn on_command(&mut self, hwnd: HWND, id: u16, code: u16) -> bool;
     fn done(&self) -> bool;
+    /// WM_NOTIFY from a child control (list views in Find, Settings, ...).
+    fn on_notify(&mut self, _hwnd: HWND, _nm: &windows::Win32::UI::Controls::NMHDR, _lparam: LPARAM) -> Option<LRESULT> {
+        None
+    }
 }
 
 unsafe extern "system" fn dlg_wnd_proc(
@@ -157,16 +211,23 @@ unsafe extern "system" fn dlg_wnd_proc(
                 handler.on_command(hwnd, 2, 0); // IDCANCEL = 2
                 return LRESULT(0);
             }
+            windows::Win32::UI::WindowsAndMessaging::WM_NOTIFY => {
+                let nm = &*(lparam.0 as *const windows::Win32::UI::Controls::NMHDR);
+                if let Some(r) = handler.on_notify(hwnd, nm, lparam) {
+                    return r;
+                }
+            }
             _ => {}
         }
     }
     DefWindowProcW(hwnd, msg, wparam, lparam)
 }
 
-fn run_modal(parent: HWND, title: &str, w: i32, h: i32, build: impl FnOnce(HWND, HFONT) -> Box<dyn ModalHandler>) {
+pub fn run_modal(parent: HWND, title: &str, w: i32, h: i32, build: impl FnOnce(HWND, HFONT) -> Box<dyn ModalHandler>) {
     register_dialog_class();
     let cls = to_wide("StratumDialogWnd");
     let wt = to_wide(title);
+    let (w, h) = (sc(w), sc(h));
     let mut pr = RECT::default();
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(parent, &mut pr);
@@ -179,7 +240,7 @@ fn run_modal(parent: HWND, title: &str, w: i32, h: i32, build: impl FnOnce(HWND,
             WS_EX_DLGMODALFRAME,
             PCWSTR(cls.as_ptr()),
             PCWSTR(wt.as_ptr()),
-            WS_POPUP | WS_CAPTION | WS_SYSMENU | WS_CLIPCHILDREN,
+            WS_POPUP | WS_CAPTION | WS_SYSMENU,
             x.max(20),
             y.max(20),
             w,
@@ -195,6 +256,39 @@ fn run_modal(parent: HWND, title: &str, w: i32, h: i32, build: impl FnOnce(HWND,
         let mut handler: Box<dyn ModalHandler> = build(hwnd, font);
         let ptr: *mut Box<dyn ModalHandler> = &mut handler;
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, ptr as isize);
+
+        // Fit the height to the controls the dialog actually created, so the title bar
+        // never pushes the bottom buttons out of view, then centre on the owner or screen.
+        {
+            use windows::Win32::Foundation::POINT;
+            use windows::Win32::Graphics::Gdi::MapWindowPoints;
+            use windows::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CXSCREEN, SM_CYSCREEN};
+            use windows::Win32::UI::WindowsAndMessaging::{AdjustWindowRectEx, GetWindow, GetWindowRect, GW_CHILD, GW_HWNDNEXT, SetWindowPos, SWP_NOZORDER, SWP_NOACTIVATE};
+            let mut bottom = 0;
+            let mut child = GetWindow(hwnd, GW_CHILD).unwrap_or_default();
+            while !child.is_invalid() {
+                let mut r = RECT::default();
+                let _ = GetWindowRect(child, &mut r);
+                let mut pts = [POINT { x: r.left, y: r.top }, POINT { x: r.right, y: r.bottom }];
+                MapWindowPoints(None, Some(hwnd), &mut pts);
+                bottom = bottom.max(pts[1].y);
+                child = GetWindow(child, GW_HWNDNEXT).unwrap_or_default();
+            }
+            let mut client = RECT::default();
+            let _ = windows::Win32::UI::WindowsAndMessaging::GetClientRect(hwnd, &mut client);
+            let mut want = RECT { left: 0, top: 0, right: client.right, bottom: bottom + sc(14) };
+            let _ = AdjustWindowRectEx(&mut want, WS_POPUP | WS_CAPTION | WS_SYSMENU, false, WS_EX_DLGMODALFRAME);
+            let (ow, oh) = (want.right - want.left, want.bottom - want.top);
+            let area = if parent.is_invalid() || pr.right <= pr.left {
+                let (sw, sh) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+                RECT { left: 0, top: 0, right: sw, bottom: sh }
+            } else {
+                pr
+            };
+            let x = area.left + ((area.right - area.left) - ow) / 2;
+            let y = area.top + ((area.bottom - area.top) - oh) / 2;
+            let _ = SetWindowPos(hwnd, None, x.max(0), y.max(0), ow, oh, SWP_NOZORDER | SWP_NOACTIVATE);
+        }
 
         let _ = EnableWindow(parent, false);
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -371,7 +465,7 @@ pub fn ask_password(parent: HWND, archive_name: &str, subtitle: Option<&str>) ->
                     unsafe {
                         // EM_SETPASSWORDCHAR = 0x00CC
                         SendMessageW(self.edit, 0x00CC, Some(WPARAM(pass_char)), None);
-                        windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.edit), None, true);
+                        let _ = windows::Win32::Graphics::Gdi::InvalidateRect(Some(self.edit), None, true);
                     }
                     true
                 }
@@ -483,27 +577,39 @@ pub fn ask_password(parent: HWND, archive_name: &str, subtitle: Option<&str>) ->
 pub struct CreateRequest {
     pub archive_path: PathBuf,
     pub options: CreateOptions,
+    pub delete_after: bool,
+    pub test_after: bool,
+    pub make_sfx: bool,
 }
 
-pub fn ask_create(parent: HWND, suggested_path: &Path) -> Option<CreateRequest> {
+pub fn ask_create(parent: HWND, suggested_path: &Path, default_format: usize, default_level: usize) -> Option<CreateRequest> {
     struct State {
         hwnd: HWND,
         path_edit: HWND,
         fmt_radios: [HWND; 5],
         level_combo: HWND,
         vol_combo: HWND,
-        pw_edit: HWND,
-        enc_names_chk: HWND,
+        pw_btn: HWND,
         solid_chk: HWND,
         excl_edit: HWND,
+        del_chk: HWND,
+        test_chk: HWND,
+        sfx_chk: HWND,
+        password: Option<String>,
+        encrypt_names: bool,
+        comment: Option<String>,
         done: bool,
         out: std::rc::Rc<std::cell::RefCell<Option<CreateRequest>>>,
+    }
+
+    fn chk(h: HWND) -> bool {
+        unsafe { SendMessageW(h, BM_GETCHECK, None, None).0 == 1 }
     }
 
     impl State {
         fn selected_format(&self) -> CreateFormat {
             for (i, &r) in self.fmt_radios.iter().enumerate() {
-                if unsafe { SendMessageW(r, BM_GETCHECK, None, None).0 == 1 } {
+                if chk(r) {
                     return CreateFormat::ALL[i];
                 }
             }
@@ -513,8 +619,9 @@ pub fn ask_create(parent: HWND, suggested_path: &Path) -> Option<CreateRequest> 
         fn sync_format(&self) {
             let fmt = self.selected_format();
             let mut cur = get_text(self.path_edit);
-            for ext in [".tar.gz", ".tar.xz", ".zip", ".7z", ".tar"] {
-                if cur.to_ascii_lowercase().ends_with(ext) {
+            let lower = cur.to_ascii_lowercase();
+            for ext in [".tar.gz", ".tar.xz", ".zip", ".7z", ".tar", ".exe"] {
+                if lower.ends_with(ext) {
                     let stem = &cur[..cur.len() - ext.len()];
                     cur = format!("{stem}{}", fmt.extension());
                     set_text(self.path_edit, &cur);
@@ -522,10 +629,10 @@ pub fn ask_create(parent: HWND, suggested_path: &Path) -> Option<CreateRequest> 
                 }
             }
             unsafe {
-                let _ = EnableWindow(self.pw_edit, fmt.supports_password());
-                let _ = EnableWindow(self.enc_names_chk, fmt.supports_encrypted_names());
+                let _ = EnableWindow(self.pw_btn, fmt.supports_password());
                 let _ = EnableWindow(self.solid_chk, fmt.supports_solid());
                 let _ = EnableWindow(self.level_combo, fmt.supports_level());
+                let _ = EnableWindow(self.sfx_chk, fmt == CreateFormat::Zip);
             }
         }
     }
@@ -536,27 +643,18 @@ pub fn ask_create(parent: HWND, suggested_path: &Path) -> Option<CreateRequest> 
                 1 => {
                     let path = PathBuf::from(get_text(self.path_edit).trim());
                     if path.as_os_str().is_empty() {
-                        msg_err(self.hwnd, "Stratum", "Please enter an archive path.");
+                        msg_err(self.hwnd, "Stratum", "Please enter an archive name.");
                         return true;
                     }
                     let fmt = self.selected_format();
                     let lvl_idx = unsafe { SendMessageW(self.level_combo, CB_GETCURSEL, None, None).0 } as usize;
                     let level = Level::ALL.get(lvl_idx).copied().unwrap_or(Level::Normal);
-
-                    let vol_text = get_text(self.vol_combo);
-                    let volume_size = parse_volume_size(&vol_text);
-                    let pw = get_text(self.pw_edit);
-                    let password = if pw.is_empty() || !fmt.supports_password() {
-                        None
-                    } else {
-                        Some(pw)
-                    };
-                    let encrypt_names = fmt.supports_encrypted_names()
-                        && unsafe { SendMessageW(self.enc_names_chk, BM_GETCHECK, None, None).0 == 1 };
-                    let solid = fmt.supports_solid()
-                        && unsafe { SendMessageW(self.solid_chk, BM_GETCHECK, None, None).0 == 1 };
+                    let volume_size = parse_volume_size(&get_text(self.vol_combo));
+                    let password = self.password.clone().filter(|_| fmt.supports_password());
+                    let encrypt_names = password.is_some() && fmt.supports_encrypted_names() && self.encrypt_names;
+                    let solid = fmt.supports_solid() && chk(self.solid_chk);
                     let exclude = stratum_core::mask::parse_list(&get_text(self.excl_edit));
-
+                    let make_sfx = fmt == CreateFormat::Zip && chk(self.sfx_chk);
                     *self.out.borrow_mut() = Some(CreateRequest {
                         archive_path: path,
                         options: CreateOptions {
@@ -567,8 +665,11 @@ pub fn ask_create(parent: HWND, suggested_path: &Path) -> Option<CreateRequest> 
                             solid,
                             volume_size,
                             exclude,
-                            comment: None,
+                            comment: if fmt.supports_comment() { self.comment.clone() } else { None },
                         },
+                        delete_after: chk(self.del_chk),
+                        test_after: chk(self.test_chk),
+                        make_sfx,
                     });
                     self.done = true;
                     true
@@ -581,11 +682,27 @@ pub fn ask_create(parent: HWND, suggested_path: &Path) -> Option<CreateRequest> 
                     let cur = get_text(self.path_edit);
                     if let Some(p) = pick_save_archive(self.hwnd, &cur) {
                         set_text(self.path_edit, &p.to_string_lossy());
+                        self.sync_format();
                     }
                     true
                 }
                 110..=114 => {
                     self.sync_format();
+                    true
+                }
+                150 => {
+                    if let Some(c) = ask_comment(self.hwnd, self.comment.as_deref()) {
+                        self.comment = if c.trim().is_empty() { None } else { Some(c) };
+                    }
+                    true
+                }
+                151 => {
+                    let fmt = self.selected_format();
+                    if let Some((pw, names)) = crate::tooldlg::ask_new_password(self.hwnd, fmt.supports_encrypted_names(), self.encrypt_names) {
+                        self.password = if pw.is_empty() { None } else { Some(pw) };
+                        self.encrypt_names = names;
+                        set_text(self.pw_btn, if self.password.is_some() { "Set &password... (on)" } else { "Set &password..." });
+                    }
                     true
                 }
                 _ => false,
@@ -599,64 +716,29 @@ pub fn ask_create(parent: HWND, suggested_path: &Path) -> Option<CreateRequest> 
     let out = std::rc::Rc::new(std::cell::RefCell::new(None));
     let out_ref = out.clone();
     let suggested = suggested_path.to_string_lossy().into_owned();
+    const CHK: u32 = BS_AUTOCHECKBOX as u32 | WS_TABSTOP.0;
 
-    run_modal(parent, "Archive name and parameters", 490, 360, |hwnd, font| {
-        ctrl(hwnd, "STATIC", "Archive name:", 0, 0, 14, 12, 120, 18, 100, font);
-        let path_edit = ctrl(
-            hwnd,
-            "EDIT",
-            &suggested,
-            WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32,
-            0,
-            14,
-            32,
-            365,
-            23,
-            101,
-            font,
-        );
-        ctrl(hwnd, "BUTTON", "Browse...", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 386, 31, 80, 25, 102, font);
+    run_modal(parent, "Archive name and parameters", 530, 450, |hwnd, font| {
+        ctrl(hwnd, "STATIC", "&Archive name", 0, 0, 14, 12, 200, 18, 100, font);
+        let path_edit = ctrl(hwnd, "COMBOBOX", &suggested, CBS_DROPDOWN as u32 | WS_TABSTOP.0 | WS_VSCROLL.0 | 0x40 /* CBS_AUTOHSCROLL */, 0, 14, 32, 396, 200, 101, font);
+        set_text(path_edit, &suggested);
+        ctrl(hwnd, "BUTTON", "B&rowse...", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 418, 31, 90, 26, 102, font);
 
-        // Archive format group
-        ctrl(hwnd, "BUTTON", "Archive format", BS_GROUPBOX as u32, 0, 14, 66, 220, 125, 109, font);
+        ctrl(hwnd, "BUTTON", "Archive format", BS_GROUPBOX as u32, 0, 14, 68, 236, 104, 109, font);
         let mut fmt_radios = [HWND::default(); 5];
         for (i, fmt) in CreateFormat::ALL.iter().enumerate() {
             let group = if i == 0 { WS_GROUP.0 } else { 0 };
-            let r = ctrl(
-                hwnd,
-                "BUTTON",
-                fmt.display_name(),
-                BS_AUTORADIOBUTTON as u32 | WS_TABSTOP.0 | group,
-                0,
-                28 + (i as i32 / 3) * 100,
-                88 + (i as i32 % 3) * 26,
-                90,
-                22,
-                110 + i as u16,
-                font,
+            fmt_radios[i] = ctrl(
+                hwnd, "BUTTON", fmt.display_name(), BS_AUTORADIOBUTTON as u32 | WS_TABSTOP.0 | group, 0,
+                28 + (i as i32 / 3) * 110, 90 + (i as i32 % 3) * 26, 100, 22, 110 + i as u16, font,
             );
-            fmt_radios[i] = r;
         }
         unsafe {
-            SendMessageW(fmt_radios[0], BM_SETCHECK, Some(WPARAM(1)), None);
+            SendMessageW(fmt_radios[default_format.min(4)], BM_SETCHECK, Some(WPARAM(1)), None);
         }
 
-        // Compression & Split group
-        ctrl(hwnd, "BUTTON", "Compression", BS_GROUPBOX as u32, 0, 246, 66, 220, 125, 120, font);
-        ctrl(hwnd, "STATIC", "Compression method:", 0, 0, 258, 86, 150, 18, 121, font);
-        let level_combo = ctrl(
-            hwnd,
-            "COMBOBOX",
-            "",
-            CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0,
-            0,
-            258,
-            105,
-            194,
-            140,
-            122,
-            font,
-        );
+        ctrl(hwnd, "STATIC", "Compression &method", 0, 0, 14, 184, 236, 18, 121, font);
+        let level_combo = ctrl(hwnd, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 14, 204, 236, 200, 122, font);
         for lvl in Level::ALL {
             let wl = to_wide(lvl.display_name());
             unsafe {
@@ -664,102 +746,34 @@ pub fn ask_create(parent: HWND, suggested_path: &Path) -> Option<CreateRequest> 
             }
         }
         unsafe {
-            SendMessageW(level_combo, CB_SETCURSEL, Some(WPARAM(3)), None); // Normal
+            SendMessageW(level_combo, CB_SETCURSEL, Some(WPARAM(default_level)), None);
         }
-
-        ctrl(hwnd, "STATIC", "Split to volumes, size:", 0, 0, 258, 136, 150, 18, 123, font);
-        let vol_combo = ctrl(
-            hwnd,
-            "COMBOBOX",
-            "",
-            CBS_DROPDOWN as u32 | WS_TABSTOP.0 | WS_VSCROLL.0,
-            0,
-            258,
-            155,
-            194,
-            120,
-            124,
-            font,
-        );
-        for v in ["", "10 MB", "100 MB", "700 MB", "4096 MB"] {
+        ctrl(hwnd, "STATIC", "Split to &volumes, size", 0, 0, 14, 240, 236, 18, 123, font);
+        let vol_combo = ctrl(hwnd, "COMBOBOX", "", CBS_DROPDOWN as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 14, 260, 236, 200, 124, font);
+        for v in ["", "5 MB", "100 MB", "700 MB (CD)", "1000 MB", "4092 MB (FAT32)", "4481 MB (DVD)"] {
             let wv = to_wide(v);
             unsafe {
                 SendMessageW(vol_combo, CB_ADDSTRING, None, Some(LPARAM(wv.as_ptr() as isize)));
             }
         }
 
-        // Security & options
-        ctrl(hwnd, "BUTTON", "Password / Options", BS_GROUPBOX as u32, 0, 14, 200, 452, 82, 130, font);
-        ctrl(hwnd, "STATIC", "Password:", 0, 0, 26, 222, 70, 18, 131, font);
-        let pw_edit = ctrl(
-            hwnd,
-            "EDIT",
-            "",
-            WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32 | ES_PASSWORD as u32,
-            0,
-            98,
-            219,
-            160,
-            22,
-            132,
-            font,
-        );
-        let enc_names_chk = ctrl(
-            hwnd,
-            "BUTTON",
-            "Encrypt file names (7Z)",
-            BS_AUTOCHECKBOX as u32 | WS_TABSTOP.0,
-            0,
-            272,
-            220,
-            175,
-            20,
-            133,
-            font,
-        );
-        let solid_chk = ctrl(
-            hwnd,
-            "BUTTON",
-            "Create solid archive (7Z)",
-            BS_AUTOCHECKBOX as u32 | WS_TABSTOP.0,
-            0,
-            272,
-            246,
-            175,
-            20,
-            134,
-            font,
-        );
-        ctrl(hwnd, "STATIC", "Exclude files:", 0, 0, 26, 250, 70, 18, 135, font);
-        let excl_edit = ctrl(
-            hwnd,
-            "EDIT",
-            "",
-            WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32,
-            0,
-            98,
-            247,
-            160,
-            22,
-            136,
-            font,
-        );
+        ctrl(hwnd, "BUTTON", "Archiving options", BS_GROUPBOX as u32, 0, 262, 68, 246, 220, 140, font);
+        let del_chk = ctrl(hwnd, "BUTTON", "&Delete files after archiving", CHK, 0, 276, 92, 226, 22, 141, font);
+        let sfx_chk = ctrl(hwnd, "BUTTON", "Create SF&X archive", CHK, 0, 276, 118, 226, 22, 143, font);
+        let solid_chk = ctrl(hwnd, "BUTTON", "Create &solid archive", CHK, 0, 276, 144, 226, 22, 134, font);
+        let test_chk = ctrl(hwnd, "BUTTON", "&Test archived files", CHK, 0, 276, 170, 226, 22, 142, font);
 
-        ctrl(hwnd, "BUTTON", "OK", BS_DEFPUSHBUTTON as u32 | WS_TABSTOP.0, 0, 296, 294, 80, 26, 1, font);
-        ctrl(hwnd, "BUTTON", "Cancel", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 386, 294, 80, 26, 2, font);
+        ctrl(hwnd, "STATIC", "Files to e&xclude", 0, 0, 14, 300, 300, 18, 135, font);
+        let excl_edit = ctrl(hwnd, "EDIT", "", WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32, 0, 14, 320, 494, 24, 136, font);
+
+        let pw_btn = ctrl(hwnd, "BUTTON", "Set &password...", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 14, 360, 150, 28, 151, font);
+        ctrl(hwnd, "BUTTON", "Co&mment...", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 172, 360, 100, 28, 150, font);
+        ctrl(hwnd, "BUTTON", "OK", BS_DEFPUSHBUTTON as u32 | WS_TABSTOP.0, 0, 322, 360, 90, 28, 1, font);
+        ctrl(hwnd, "BUTTON", "Cancel", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 418, 360, 90, 28, 2, font);
 
         let st = State {
-            hwnd,
-            path_edit,
-            fmt_radios,
-            level_combo,
-            vol_combo,
-            pw_edit,
-            enc_names_chk,
-            solid_chk,
-            excl_edit,
-            done: false,
-            out: out_ref,
+            hwnd, path_edit, fmt_radios, level_combo, vol_combo, pw_btn, solid_chk, excl_edit, del_chk,
+            test_chk, sfx_chk, password: None, encrypt_names: false, comment: None, done: false, out: out_ref,
         };
         st.sync_format();
         Box::new(st)
@@ -770,7 +784,7 @@ pub fn ask_create(parent: HWND, suggested_path: &Path) -> Option<CreateRequest> 
 }
 
 fn parse_volume_size(s: &str) -> u64 {
-    let t = s.trim().to_ascii_uppercase();
+    let t = s.split('(').next().unwrap_or("").trim().replace(' ', "").to_ascii_uppercase();
     if t.is_empty() {
         return 0;
     }
@@ -800,6 +814,7 @@ pub struct ExtractRequest {
     pub dest: PathBuf,
     pub overwrite: OverwriteMode,
     pub open_folder: bool,
+    pub keep_broken: bool,
 }
 
 pub fn ask_extract(parent: HWND, suggested_dest: &Path) -> Option<ExtractRequest> {
@@ -808,6 +823,7 @@ pub fn ask_extract(parent: HWND, suggested_dest: &Path) -> Option<ExtractRequest
         dest_edit: HWND,
         radios: [HWND; 4],
         open_chk: HWND,
+        broken_chk: HWND,
         done: bool,
         out: std::rc::Rc<std::cell::RefCell<Option<ExtractRequest>>>,
     }
@@ -835,10 +851,13 @@ pub fn ask_extract(parent: HWND, suggested_dest: &Path) -> Option<ExtractRequest
                     }
                     let open_folder =
                         unsafe { SendMessageW(self.open_chk, BM_GETCHECK, None, None).0 == 1 };
+                    let keep_broken =
+                        unsafe { SendMessageW(self.broken_chk, BM_GETCHECK, None, None).0 == 1 };
                     *self.out.borrow_mut() = Some(ExtractRequest {
                         dest,
                         overwrite,
                         open_folder,
+                        keep_broken,
                     });
                     self.done = true;
                     true
@@ -865,7 +884,7 @@ pub fn ask_extract(parent: HWND, suggested_dest: &Path) -> Option<ExtractRequest
     let out_ref = out.clone();
     let dest_str = suggested_dest.to_string_lossy().into_owned();
 
-    run_modal(parent, "Extraction path and options", 440, 275, |hwnd, font| {
+    run_modal(parent, "Extraction path and options", 440, 300, |hwnd, font| {
         ctrl(hwnd, "STATIC", "Destination path:", 0, 0, 14, 12, 150, 18, 100, font);
         let dest_edit = ctrl(
             hwnd,
@@ -924,14 +943,29 @@ pub fn ask_extract(parent: HWND, suggested_dest: &Path) -> Option<ExtractRequest
             font,
         );
 
-        ctrl(hwnd, "BUTTON", "OK", BS_DEFPUSHBUTTON as u32 | WS_TABSTOP.0, 0, 246, 208, 80, 26, 1, font);
-        ctrl(hwnd, "BUTTON", "Cancel", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 336, 208, 80, 26, 2, font);
+        let broken_chk = ctrl(
+            hwnd,
+            "BUTTON",
+            "Keep broken files",
+            BS_AUTOCHECKBOX as u32 | WS_TABSTOP.0,
+            0,
+            14,
+            214,
+            280,
+            20,
+            121,
+            font,
+        );
+
+        ctrl(hwnd, "BUTTON", "OK", BS_DEFPUSHBUTTON as u32 | WS_TABSTOP.0, 0, 246, 236, 80, 26, 1, font);
+        ctrl(hwnd, "BUTTON", "Cancel", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 336, 236, 80, 26, 2, font);
 
         Box::new(State {
             hwnd,
             dest_edit,
             radios,
             open_chk,
+            broken_chk,
             done: false,
             out: out_ref,
         })
@@ -1058,67 +1092,6 @@ pub fn ask_comment(parent: HWND, current: Option<&str>) -> Option<String> {
         );
         ctrl(hwnd, "BUTTON", "OK", BS_DEFPUSHBUTTON as u32 | WS_TABSTOP.0, 0, 220, 210, 80, 26, 1, font);
         ctrl(hwnd, "BUTTON", "Cancel", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 310, 210, 80, 26, 2, font);
-        Box::new(State {
-            edit,
-            done: false,
-            out: out_ref,
-        })
-    });
-    let res = out.borrow_mut().take();
-    res
-}
-
-pub fn ask_rename(parent: HWND, old_name: &str) -> Option<String> {
-    struct State {
-        edit: HWND,
-        done: bool,
-        out: std::rc::Rc<std::cell::RefCell<Option<String>>>,
-    }
-    impl ModalHandler for State {
-        fn on_command(&mut self, _hwnd: HWND, id: u16, _code: u16) -> bool {
-            match id {
-                1 => {
-                    let s = get_text(self.edit).trim().to_string();
-                    if !s.is_empty() {
-                        *self.out.borrow_mut() = Some(s);
-                    }
-                    self.done = true;
-                    true
-                }
-                2 => {
-                    self.done = true;
-                    true
-                }
-                _ => false,
-            }
-        }
-        fn done(&self) -> bool {
-            self.done
-        }
-    }
-
-    let out = std::rc::Rc::new(std::cell::RefCell::new(None));
-    let out_ref = out.clone();
-    run_modal(parent, "Rename", 360, 140, |hwnd, font| {
-        ctrl(hwnd, "STATIC", "New name:", 0, 0, 14, 12, 120, 18, 100, font);
-        let edit = ctrl(
-            hwnd,
-            "EDIT",
-            old_name,
-            WS_BORDER.0 | WS_TABSTOP.0 | ES_AUTOHSCROLL as u32,
-            0,
-            14,
-            32,
-            316,
-            23,
-            101,
-            font,
-        );
-        ctrl(hwnd, "BUTTON", "OK", BS_DEFPUSHBUTTON as u32 | WS_TABSTOP.0, 0, 160, 68, 80, 26, 1, font);
-        ctrl(hwnd, "BUTTON", "Cancel", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 250, 68, 80, 26, 2, font);
-        unsafe {
-            let _ = SetFocus(Some(edit));
-        }
         Box::new(State {
             edit,
             done: false,
@@ -1305,9 +1278,75 @@ impl Progress for UiProgress {
 pub struct ProgressWin {
     pub hwnd: HWND,
     pub label: HWND,
+    pub time_label: HWND,
     pub bar: HWND,
-    pub pause_btn: HWND,
-    pub ctrl: Arc<SharedJobControl>,
+    pub title: String,
+    pub started: std::time::Instant,
+    pub last_pct: usize,
+    handler: *mut Box<dyn ModalHandler>,
+}
+
+struct ProgressHandler {
+    ctrl: Arc<SharedJobControl>,
+    pause_btn: HWND,
+}
+
+impl ModalHandler for ProgressHandler {
+    fn on_command(&mut self, _hwnd: HWND, id: u16, _code: u16) -> bool {
+        match id {
+            102 => {
+                let paused = !self.ctrl.pause.load(Ordering::Relaxed);
+                self.ctrl.pause.store(paused, Ordering::Relaxed);
+                set_text(self.pause_btn, if paused { "&Resume" } else { "&Pause" });
+                true
+            }
+            2 => {
+                self.ctrl.cancel.store(true, Ordering::Relaxed);
+                self.ctrl.pause.store(false, Ordering::Relaxed);
+                true
+            }
+            _ => false,
+        }
+    }
+    fn done(&self) -> bool {
+        false
+    }
+}
+
+impl ProgressWin {
+    /// Updates the bar, the title ("42% Extracting files...") and the elapsed / remaining time.
+    pub fn update(&mut self, pct: usize, item: Option<&str>) {
+        unsafe {
+            SendMessageW(self.bar, PBM_SETPOS, Some(WPARAM(pct)), None);
+        }
+        if let Some(name) = item {
+            set_text(self.label, name);
+        }
+        let secs = self.started.elapsed().as_secs();
+        let remaining = if pct > 0 && pct < 100 {
+            let total = secs as f64 * 100.0 / pct as f64;
+            fmt_secs((total - secs as f64).max(0.0) as u64)
+        } else {
+            "--:--:--".into()
+        };
+        set_text(self.time_label, &format!("Elapsed time  {}      Remaining time  {}", fmt_secs(secs), remaining));
+        if pct != self.last_pct {
+            self.last_pct = pct;
+            set_text(self.hwnd, &format!("{pct}% {}", self.title));
+        }
+    }
+
+    pub fn destroy(self) {
+        unsafe {
+            SetWindowLongPtrW(self.hwnd, GWLP_USERDATA, 0);
+            let _ = DestroyWindow(self.hwnd);
+            drop(Box::from_raw(self.handler));
+        }
+    }
+}
+
+fn fmt_secs(s: u64) -> String {
+    format!("{:02}:{:02}:{:02}", s / 3600, (s / 60) % 60, s % 60)
 }
 
 pub fn create_progress_window(parent: HWND, title: &str, ctrl_arc: Arc<SharedJobControl>) -> ProgressWin {
@@ -1318,8 +1357,8 @@ pub fn create_progress_window(parent: HWND, title: &str, ctrl_arc: Arc<SharedJob
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(parent, &mut pr);
     }
-    let w = 420;
-    let h = 155;
+    let w = sc(440);
+    let h = sc(185);
     let x = pr.left + ((pr.right - pr.left) - w) / 2;
     let y = pr.top + ((pr.bottom - pr.top) - h) / 2;
 
@@ -1328,7 +1367,7 @@ pub fn create_progress_window(parent: HWND, title: &str, ctrl_arc: Arc<SharedJob
             WS_EX_DLGMODALFRAME,
             PCWSTR(cls.as_ptr()),
             PCWSTR(wt.as_ptr()),
-            WS_POPUP | WS_CAPTION | WS_CLIPCHILDREN,
+            WS_POPUP | WS_CAPTION | WS_SYSMENU,
             x.max(20),
             y.max(20),
             w,
@@ -1340,22 +1379,33 @@ pub fn create_progress_window(parent: HWND, title: &str, ctrl_arc: Arc<SharedJob
         )
         .unwrap();
         let font = gui_font();
-        let label = ctrl(hwnd, "STATIC", "Working...", 0, 0, 14, 14, 376, 20, 100, font);
+        let label = ctrl(hwnd, "STATIC", "Working...", 0x0000_C000 /* SS_PATHELLIPSIS */, 0, 14, 14, 396, 20, 100, font);
+        let time_label = ctrl(hwnd, "STATIC", "", 0, 0, 14, 38, 396, 20, 103, font);
         let pcls = String::from_utf16_lossy(PROGRESS_CLASSW.as_wide());
-        let bar = ctrl(hwnd, &pcls, "", 0, 0, 14, 42, 376, 22, 101, font);
+        let bar = ctrl(hwnd, &pcls, "", 0, 0, 14, 64, 396, 22, 101, font);
         SendMessageW(bar, PBM_SETRANGE32, Some(WPARAM(0)), Some(LPARAM(100)));
         SendMessageW(bar, PBM_SETPOS, Some(WPARAM(0)), None);
 
-        let pause_btn = ctrl(hwnd, "BUTTON", "Pause", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 220, 78, 80, 26, 102, font);
-        ctrl(hwnd, "BUTTON", "Cancel", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 310, 78, 80, 26, 2, font);
+        let pause_btn = ctrl(hwnd, "BUTTON", "&Pause", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 240, 100, 80, 26, 102, font);
+        ctrl(hwnd, "BUTTON", "Cancel", BS_PUSHBUTTON as u32 | WS_TABSTOP.0, 0, 330, 100, 80, 26, 2, font);
+
+        let handler: Box<Box<dyn ModalHandler>> = Box::new(Box::new(ProgressHandler {
+            ctrl: ctrl_arc,
+            pause_btn,
+        }));
+        let raw = Box::into_raw(handler);
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw as isize);
 
         let _ = ShowWindow(hwnd, SW_SHOW);
         ProgressWin {
             hwnd,
             label,
+            time_label,
             bar,
-            pause_btn,
-            ctrl: ctrl_arc,
+            title: title.to_string(),
+            started: std::time::Instant::now(),
+            last_pct: usize::MAX,
+            handler: raw,
         }
     }
 }
@@ -1372,7 +1422,3 @@ pub fn fmt_num(n: u64) -> String {
     out.chars().rev().collect()
 }
 
-#[allow(dead_code)]
-fn _unused(_k: ArchiveKind, _r: RECT, _h: HGDIOBJ, _c: fn(HWND)) {
-    let _ = GetClientRect;
-}

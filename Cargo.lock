@@ -943,6 +943,7 @@ dependencies = [
  "resvg",
  "stratum-core",
  "windows",
+ "windows-core 0.101.0",
 ]
 
 [[package]]
@@ -959,6 +960,16 @@ dependencies = [
  "tempfile",
  "thiserror",
  "unrar",
+ "zip",
+]
+
+[[package]]
+name = "stratum-sfx"
+version = "1.0.0"
+dependencies = [
+ "embed-resource",
+ "flate2",
+ "windows",
  "zip",
 ]
 

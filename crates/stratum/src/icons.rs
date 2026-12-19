@@ -4,7 +4,6 @@ use std::ffi::c_void;
 use std::ptr;
 
 use windows::core::PCWSTR;
-use windows::Win32::Foundation::HWND;
 use windows::Win32::Graphics::Gdi::{
     CreateDIBSection, DeleteObject, GetDC, ReleaseDC, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
     DIB_RGB_COLORS, HBITMAP,
@@ -28,13 +27,20 @@ pub const TB_FIND: i32 = 5;
 pub const TB_WIZARD: i32 = 6;
 pub const TB_INFO: i32 = 7;
 pub const TB_COMMENT: i32 = 8;
+pub const TB_VIRUS: i32 = 9;
+pub const TB_REPAIR: i32 = 10;
+pub const TB_SFX: i32 = 11;
 
 pub struct AppIcons {
     pub toolbar: HIMAGELIST,
     pub small: HIMAGELIST,
     pub up_icon: HICON,
     pub key_icon: HICON,
+    pub archive_icon: HICON,
+    pub folder_icon: HICON,
+    pub app_large: HICON,
     pub sys_small: HIMAGELIST,
+    pub sys_large: HIMAGELIST,
 }
 
 impl Drop for AppIcons {
@@ -128,6 +134,9 @@ pub fn load_icons(dpi: u32) -> AppIcons {
         add_svg(toolbar, include_bytes!("../../../assets/icons/wizard.svg"), tb_sz);
         add_svg(toolbar, include_bytes!("../../../assets/icons/info.svg"), tb_sz);
         add_svg(toolbar, include_bytes!("../../../assets/icons/comment.svg"), tb_sz);
+        add_svg(toolbar, include_bytes!("../../../assets/icons/virusscan.svg"), tb_sz);
+        add_svg(toolbar, include_bytes!("../../../assets/icons/repair.svg"), tb_sz);
+        add_svg(toolbar, include_bytes!("../../../assets/icons/sfx.svg"), tb_sz);
 
         let small = ImageList_Create(sm_sz, sm_sz, ILC_COLOR32 | ILC_MASK, 6, 2);
         add_svg(small, include_bytes!("../../../assets/icons/up.svg"), sm_sz);
@@ -137,6 +146,13 @@ pub fn load_icons(dpi: u32) -> AppIcons {
 
         let up_icon = ImageList_GetIcon(small, 0, IMAGE_LIST_DRAW_STYLE(0));
         let key_icon = ImageList_GetIcon(small, 3, IMAGE_LIST_DRAW_STYLE(0));
+        let archive_icon = ImageList_GetIcon(small, 2, IMAGE_LIST_DRAW_STYLE(0));
+        let folder_icon = ImageList_GetIcon(small, 1, IMAGE_LIST_DRAW_STYLE(0));
+        let lg = ((48 * dpi) / 96) as i32;
+        let large = ImageList_Create(lg, lg, ILC_COLOR32 | ILC_MASK, 1, 1);
+        add_svg(large, include_bytes!("../../../assets/icons/app.svg"), lg);
+        let app_large = ImageList_GetIcon(large, 0, IMAGE_LIST_DRAW_STYLE(0));
+        let _ = ImageList_Destroy(Some(large));
 
         let mut sfi = SHFILEINFOW::default();
         let dummy: Vec<u16> = "C:\\\0".encode_utf16().collect();
@@ -148,13 +164,25 @@ pub fn load_icons(dpi: u32) -> AppIcons {
             SHGFI_SYSICONINDEX | SHGFI_SMALLICON,
         );
         let sys_small = HIMAGELIST(sys_ptr as isize);
+        let sys_large_ptr = SHGetFileInfoW(
+            PCWSTR(dummy.as_ptr()),
+            FILE_ATTRIBUTE_DIRECTORY,
+            Some(&mut sfi),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_SYSICONINDEX,
+        );
+        let sys_large = HIMAGELIST(sys_large_ptr as isize);
 
         AppIcons {
             toolbar,
             small,
             up_icon,
             key_icon,
+            archive_icon,
+            folder_icon,
+            app_large,
             sys_small,
+            sys_large,
         }
     }
 }
@@ -184,5 +212,46 @@ pub fn sys_icon_index(name: &str, is_dir: bool) -> i32 {
     }
 }
 
-#[allow(dead_code)]
-fn _hwnd_ref(_: HWND) {}
+
+/// System image-list index of a real file, folder or drive (reads the item itself).
+pub fn sys_icon_index_real(path: &str) -> i32 {
+    let mut wide: Vec<u16> = path.encode_utf16().collect();
+    wide.push(0);
+    let mut sfi = SHFILEINFOW::default();
+    unsafe {
+        let ok = SHGetFileInfoW(
+            PCWSTR(wide.as_ptr()),
+            FILE_ATTRIBUTE_NORMAL,
+            Some(&mut sfi),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            SHGFI_SYSICONINDEX | SHGFI_SMALLICON,
+        );
+        if ok != 0 {
+            sfi.iIcon
+        } else {
+            0
+        }
+    }
+}
+
+/// Explorer's display name of a drive or folder ("Local Disk (C:)").
+pub fn display_name(path: &str) -> String {
+    let mut wide: Vec<u16> = path.encode_utf16().collect();
+    wide.push(0);
+    let mut sfi = SHFILEINFOW::default();
+    unsafe {
+        let ok = SHGetFileInfoW(
+            PCWSTR(wide.as_ptr()),
+            FILE_ATTRIBUTE_NORMAL,
+            Some(&mut sfi),
+            std::mem::size_of::<SHFILEINFOW>() as u32,
+            windows::Win32::UI::Shell::SHGFI_DISPLAYNAME,
+        );
+        let end = sfi.szDisplayName.iter().position(|&c| c == 0).unwrap_or(0);
+        if ok != 0 && end > 0 {
+            String::from_utf16_lossy(&sfi.szDisplayName[..end])
+        } else {
+            path.to_string()
+        }
+    }
+}

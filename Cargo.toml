@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/stratum-core", "crates/stratum", "crates/stratum-shellext"]
+members = ["crates/stratum-core", "crates/stratum", "crates/stratum-shellext", "crates/stratum-sfx"]
 
 [workspace.package]
 version = "1.0.0"

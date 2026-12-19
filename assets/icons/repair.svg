@@ -1,11 +1,22 @@
 <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">
-  <defs>
-    <linearGradient id="rep_box" x1="0" y1="0" x2="0" y2="1">
-      <stop offset="0%" stop-color="#FFE082"/>
-      <stop offset="100%" stop-color="#E65100"/>
-    </linearGradient>
-  </defs>
-  <rect x="6" y="10" width="36" height="30" rx="4" fill="url(#rep_box)" stroke="#8D3100" stroke-width="1.8"/>
-  <circle cx="34" cy="34" r="10.5" fill="#E53935" stroke="#FFFFFF" stroke-width="2"/>
-  <path d="M34 28.5 V39.5 M28.5 34 H39.5" stroke="#FFFFFF" stroke-width="3.2" stroke-linecap="round"/>
+  <polygon points="19.68,4.10 35.26,11.89 19.68,19.68 4.10,11.89" fill="#FFF6DF" stroke="#5B4A2E" stroke-width="1.07" stroke-linejoin="round"/>
+  <polyline points="9.02,11.89 19.68,6.56 30.34,11.89" fill="none" stroke="#E8D7AE" stroke-width="0.98"/>
+  <polygon points="4.10,11.89 19.68,19.68 19.68,24.60 4.10,16.81" fill="#1E9E92"/>
+  <polygon points="19.68,19.68 35.26,11.89 35.26,16.81 19.68,24.60" fill="#4DD0C4"/>
+  <polygon points="4.10,16.81 19.68,24.60 19.68,29.52 4.10,21.73" fill="#F29D0A"/>
+  <polygon points="19.68,24.60 35.26,16.81 35.26,21.73 19.68,29.52" fill="#FFCA4F"/>
+  <polygon points="4.10,21.73 19.68,29.52 19.68,34.44 4.10,26.65" fill="#5468D8"/>
+  <polygon points="19.68,29.52 35.26,21.73 35.26,26.65 19.68,34.44" fill="#8C9EFF"/>
+  <polygon points="4.10,11.89 19.68,19.68 35.26,11.89 35.26,26.65 19.68,34.44 4.10,26.65" fill="none" stroke="#3B2F1E" stroke-width="1.15" stroke-linejoin="round"/>
+  <line x1="19.68" y1="19.68" x2="19.68" y2="34.44" stroke="#3B2F1E" stroke-width="0.98"/>
+  <line x1="19.68" y1="21.32" x2="21.16" y2="21.32" stroke="#E0E0E0" stroke-width="1.07" stroke-linecap="round"/>
+  <line x1="18.20" y1="23.45" x2="19.68" y2="23.45" stroke="#E0E0E0" stroke-width="1.07" stroke-linecap="round"/>
+  <line x1="19.68" y1="25.58" x2="21.16" y2="25.58" stroke="#E0E0E0" stroke-width="1.07" stroke-linecap="round"/>
+  <line x1="18.20" y1="27.72" x2="19.68" y2="27.72" stroke="#E0E0E0" stroke-width="1.07" stroke-linecap="round"/>
+  <line x1="19.68" y1="29.85" x2="21.16" y2="29.85" stroke="#E0E0E0" stroke-width="1.07" stroke-linecap="round"/>
+  <line x1="18.20" y1="31.98" x2="19.68" y2="31.98" stroke="#E0E0E0" stroke-width="1.07" stroke-linecap="round"/>
+  <rect x="17.71" y="14.35" width="3.94" height="6.56" rx="1.31" fill="#B0BEC5" stroke="#37474F" stroke-width="0.90"/>
+  <rect x="18.94" y="15.83" width="1.48" height="2.46" rx="0.74" fill="#37474F"/>
+  <path d="M29 31 l9.5 9.5 a3 3 0 0 0 4.2 -4.2 l-9.5 -9.5" fill="#90A4AE" stroke="#37474F" stroke-width="1.4" stroke-linejoin="round"/>
+  <path d="M27 21 a7 7 0 0 0 9.5 9.5 l-3 -4.5 2.2 -2.2 4.5 3 a7 7 0 0 0 -9.5 -9.5 l3 4.5 -2.2 2.2 z" fill="#CFD8DC" stroke="#37474F" stroke-width="1.4" stroke-linejoin="round"/>
 </svg>

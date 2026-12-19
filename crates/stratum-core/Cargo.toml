@@ -4,6 +4,8 @@ description = "Stratum archive engine: read, extract, test, create and modify ZI
 version.workspace = true
 edition.workspace = true
 license.workspace = true
+authors.workspace = true
+repository.workspace = true
 
 [dependencies]
 zip = "9.10"
@@ -19,3 +21,4 @@ crc32fast = "1.5"
 
 [dev-dependencies]
 tempfile = "3"
+zip = "9.10"
