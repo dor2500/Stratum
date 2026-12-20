@@ -1,11 +1,14 @@
 #![windows_subsystem = "windows"]
 
 mod dialogs;
+#[macro_use]
+mod i18n;
 mod icons;
 mod ids;
 mod settings;
 mod shell_reg;
 mod shellops;
+mod theme;
 mod tooldlg;
 
 use std::collections::VecDeque;
@@ -36,7 +39,7 @@ use windows::Win32::UI::Controls::{
     LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETIMAGELIST, LVM_SETITEMTEXTW, LVN_BEGINDRAG,
     LVN_COLUMNCLICK, LVN_ITEMCHANGED, LVN_KEYDOWN, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT,
     LVS_EX_GRIDLINES, LVS_EX_HEADERDRAGDROP, LVS_REPORT, LVS_SHOWSELALWAYS, LVSIL_NORMAL,
-    LVSIL_SMALL, NMHDR, NMLISTVIEW, NMLVKEYDOWN, NMTREEVIEWW, NM_DBLCLK, NM_RCLICK, NM_RETURN,
+    LVSIL_SMALL, NMHDR, NMLISTVIEW, NMLVKEYDOWN, NMTREEVIEWW, NM_CUSTOMDRAW, NM_DBLCLK, NM_RCLICK, NM_RETURN,
     SB_SETICON, SB_SETPARTS, SB_SETTEXTW, STATUSCLASSNAMEW, TBBUTTON, TBSTATE_ENABLED,
     TBSTYLE_FLAT, TBSTYLE_TOOLTIPS, TB_ADDBUTTONSW, TB_AUTOSIZE, TB_BUTTONSTRUCTSIZE,
     TB_ENABLEBUTTON, TB_SETBUTTONSIZE, TB_SETIMAGELIST, TOOLBARCLASSNAMEW, TVE_EXPAND,
@@ -166,6 +169,18 @@ fn main() {
         let _ = InitCommonControlsEx(&icc);
     }
 
+    let settings = AppSettings::load();
+    i18n::init(settings.language);
+    theme::init(settings.theme);
+    dialogs::set_dpi(unsafe { GetDpiForSystem() });
+    if i18n::he() {
+        // Mirror every window of the process: Hebrew reads right to left, like WinRAR's
+        // Hebrew edition (menus, toolbar, columns and dialogs all start on the right).
+        unsafe {
+            let _ = SetProcessDefaultLayout(1); // LAYOUT_RTL
+        }
+    }
+
     let args: Vec<String> = std::env::args().skip(1).collect();
     match args.first().map(String::as_str) {
         Some("--register-install") => {
@@ -186,22 +201,16 @@ fn main() {
             std::process::exit(if res.is_ok() { 0 } else { 1 });
         }
         Some("--uninstall") => {
-            let t = to_wide("Remove Stratum and its Explorer integration from this PC?");
-            let c = to_wide("Uninstall Stratum");
-            let r = unsafe { MessageBoxW(None, PCWSTR(t.as_ptr()), PCWSTR(c.as_ptr()), MB_YESNO | MB_ICONQUESTION) };
-            if r == IDYES {
+            let none = HWND::default();
+            if msg_confirm(none, "Uninstall Stratum", "Remove Stratum and its Explorer integration from this PC?") {
                 shellops::uninstall();
-                let t = to_wide("Stratum has been removed.");
-                unsafe {
-                    MessageBoxW(None, PCWSTR(t.as_ptr()), PCWSTR(c.as_ptr()), MB_ICONINFORMATION);
-                }
+                msg_info(none, "Uninstall Stratum", "Stratum has been removed.");
             }
             return;
         }
         _ => {}
     }
 
-    let settings = AppSettings::load();
     let hinst: HINSTANCE = unsafe { GetModuleHandleW(None).unwrap_or_default().into() };
     let cls_name = to_wide("StratumMainWindow");
     let title = to_wide("Stratum");
@@ -252,6 +261,8 @@ fn main() {
     let maximized = settings.maximized;
     let mut state = Box::new(init_ui(hwnd, hinst, settings));
     state.batch_mode = batch_mode;
+    theme::window(hwnd);
+    theme::apply_children(hwnd);
     unsafe {
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, &mut *state as *mut AppState as isize);
         DragAcceptFiles(hwnd, true);
@@ -391,7 +402,7 @@ fn build_accelerators() -> HACCEL {
 }
 
 fn add_menu_item(menu: HMENU, id: u16, text: &str) {
-    let w = to_wide(text);
+    let w = to_wide(i18n::t(text));
     unsafe {
         let _ = AppendMenuW(menu, MF_STRING, id as usize, PCWSTR(w.as_ptr()));
     }
@@ -404,9 +415,17 @@ fn add_menu_sep(menu: HMENU) {
 }
 
 fn add_popup(bar: HMENU, sub: HMENU, text: &str) {
-    let w = to_wide(text);
+    let w = to_wide(i18n::t(text));
     unsafe {
         let _ = AppendMenuW(bar, MF_POPUP, sub.0 as usize, PCWSTR(w.as_ptr()));
+    }
+}
+
+fn popup_flags() -> TRACK_POPUP_MENU_FLAGS {
+    if i18n::he() {
+        TPM_RIGHTALIGN | TPM_RIGHTBUTTON | TPM_LAYOUTRTL
+    } else {
+        TPM_LEFTALIGN | TPM_RIGHTBUTTON
     }
 }
 
@@ -491,6 +510,16 @@ fn build_menu_bar(settings: &AppSettings) -> HMENU {
         add_menu_sep(list);
         add_menu_item(list, IDM_GRID_LINES, "&Grid lines");
         add_popup(opts, list, "&File list");
+        let themes = CreatePopupMenu().unwrap();
+        add_menu_item(themes, IDM_THEME_SYSTEM, "&System default");
+        add_menu_item(themes, IDM_THEME_LIGHT, "&Light");
+        add_menu_item(themes, IDM_THEME_DARK, "&Dark");
+        add_popup(opts, themes, "&Theme");
+        let langs = CreatePopupMenu().unwrap();
+        add_menu_item(langs, IDM_LANG_AUTO, "Automatic");
+        add_menu_item(langs, IDM_LANG_EN, "English");
+        add_menu_item(langs, IDM_LANG_HE, "עברית");
+        add_popup(opts, langs, "&Language");
         add_menu_sep(opts);
         add_menu_item(opts, IDM_REFRESH, "&Refresh\tF5");
         add_popup(bar, opts, "&Options");
@@ -544,7 +573,7 @@ fn init_ui(hwnd: HWND, hinst: HINSTANCE, settings: AppSettings) -> AppState {
             (TB_REPAIR, IDM_REPAIR, "Repair"),
             (TB_SFX, IDM_SFX, "SFX"),
         ];
-        let labels: Vec<Vec<u16>> = specs.iter().map(|s| to_wide(s.2)).collect();
+        let labels: Vec<Vec<u16>> = specs.iter().map(|s| to_wide(i18n::t(s.2))).collect();
         let buttons: Vec<TBBUTTON> = specs
             .iter()
             .zip(&labels)
@@ -616,7 +645,7 @@ fn init_ui(hwnd: HWND, hinst: HINSTANCE, settings: AppSettings) -> AppState {
             ("CRC32", 80, LVCFMT_LEFT),
         ];
         for (idx, (title, width, fmt)) in cols.iter().enumerate() {
-            let mut wt = to_wide(title);
+            let mut wt = to_wide(i18n::t(title));
             let col = LVCOLUMNW {
                 mask: LVCF_TEXT | LVCF_WIDTH | LVCF_FMT | LVCF_SUBITEM,
                 fmt: *fmt,
@@ -690,7 +719,29 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
         return DefWindowProcW(hwnd, msg, wparam, lparam);
     }
     let state = &mut *ptr;
+    if let Some(r) = theme::menu_bar_msg(hwnd, msg, wparam, lparam) {
+        return r;
+    }
     match msg {
+        WM_ERASEBKGND => {
+            if let Some(r) = theme::erase(hwnd, wparam) {
+                return r;
+            }
+        }
+        0x0133..=0x0138 => {
+            if let Some(r) = theme::ctl_color(msg, wparam) {
+                return r;
+            }
+        }
+        WM_SETTINGCHANGE => {
+            // Windows switched between light and dark apps.
+            if state.settings.theme == theme::THEME_SYSTEM && lparam.0 != 0 {
+                let what = PCWSTR(lparam.0 as *const u16).to_string().unwrap_or_default();
+                if what == "ImmersiveColorSet" {
+                    state.set_theme(theme::THEME_SYSTEM);
+                }
+            }
+        }
         WM_SIZE => {
             state.layout();
             return LRESULT(0);
@@ -739,6 +790,9 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
         }
         WM_NOTIFY => {
             let nm = &*(lparam.0 as *const NMHDR);
+            if nm.hwndFrom == state.toolbar && nm.code == NM_CUSTOMDRAW {
+                return theme::toolbar_custom_draw(lparam);
+            }
             if nm.hwndFrom == state.listview {
                 match nm.code {
                     NM_DBLCLK | NM_RETURN => {
@@ -1050,6 +1104,11 @@ impl AppState {
                 self.update_commands();
             }
             IDM_REFRESH => self.refresh_location(),
+            IDM_THEME_SYSTEM | IDM_THEME_LIGHT | IDM_THEME_DARK => {
+                self.set_theme((id - IDM_THEME_SYSTEM) as usize);
+                self.settings.save();
+            }
+            IDM_LANG_AUTO | IDM_LANG_EN | IDM_LANG_HE => self.set_language((id - IDM_LANG_AUTO) as usize),
             IDM_FAV_ADD => self.cmd_fav_add(),
             IDM_FAV_ORGANIZE => {
                 if let Some(list) = tooldlg::organize_list(self.hwnd, "Organize favorites", &self.settings.favorites) {
@@ -1066,7 +1125,7 @@ impl AppState {
                     if p.exists() {
                         self.open_path(&p);
                     } else {
-                        msg_err(self.hwnd, "Stratum", &format!("Cannot find {}", p.display()));
+                        msg_err(self.hwnd, "Stratum", &trf!("Cannot find {}", p.display()));
                         self.settings.recent.retain(|r| Path::new(r) != p);
                         self.rebuild_menu();
                     }
@@ -1113,7 +1172,7 @@ impl AppState {
                     pw = Some(ask_password(self.hwnd, name, hint)?);
                 }
                 Err(e) => {
-                    msg_err(self.hwnd, "Stratum", &format!("{}\n\n{e}", path.display()));
+                    msg_err(self.hwnd, "Stratum", &format!("{}\n\n{}", path.display(), i18n::err(&e)));
                     return None;
                 }
             }
@@ -1156,7 +1215,7 @@ impl AppState {
     fn reload_archive(&mut self) {
         if let Some(ref mut arc) = self.archive {
             if let Err(e) = arc.reload() {
-                msg_err(self.hwnd, "Stratum", &e.to_string());
+                msg_err(self.hwnd, "Stratum", &i18n::err(&e));
                 let dir = self.disk_folder.clone();
                 self.show_disk_folder(dir);
                 return;
@@ -1249,7 +1308,7 @@ impl AppState {
             }
             probe = parent;
         }
-        msg_err(self.hwnd, "Stratum", &format!("Cannot find \"{t}\"."));
+        msg_err(self.hwnd, "Stratum", &trf!("Cannot find \"{}\".", t));
     }
 
     // ------------------------------------------------------------------
@@ -1757,7 +1816,7 @@ impl AppState {
         if let Some(ref arc) = self.archive {
             if arc.kind().can_modify() {
                 let names: Vec<String> = paths.iter().filter_map(|p| p.file_name()).map(|s| s.to_string_lossy().into_owned()).collect();
-                if !msg_confirm(self.hwnd, "Stratum", &format!("Add {} to {}?", names.join(", "), arc.path().file_name().and_then(|s| s.to_str()).unwrap_or(""))) {
+                if !msg_confirm(self.hwnd, "Stratum", &trf!("Add {} to {}?", names.join(", "), arc.path().file_name().and_then(|s| s.to_str()).unwrap_or(""))) {
                     return;
                 }
                 self.add_to_current(paths);
@@ -1871,7 +1930,7 @@ impl AppState {
             }
             let mut pt = POINT::default();
             let _ = GetCursorPos(&mut pt);
-            let _ = TrackPopupMenu(pop, TPM_LEFTALIGN | TPM_RIGHTBUTTON, pt.x, pt.y, Some(0), self.hwnd, None);
+            let _ = TrackPopupMenu(pop, popup_flags(), pt.x, pt.y, Some(0), self.hwnd, None);
             let _ = DestroyMenu(pop);
         }
     }
@@ -1921,6 +1980,8 @@ impl AppState {
             };
             check(IDM_TOGGLE_TREE, self.settings.show_tree);
             check(IDM_GRID_LINES, self.settings.grid_lines);
+            let _ = CheckMenuRadioItem(self.hmenu, IDM_THEME_SYSTEM as u32, IDM_THEME_DARK as u32, (IDM_THEME_SYSTEM as usize + self.settings.theme) as u32, MF_BYCOMMAND.0);
+            let _ = CheckMenuRadioItem(self.hmenu, IDM_LANG_AUTO as u32, IDM_LANG_HE as u32, (IDM_LANG_AUTO as usize + self.settings.language) as u32, MF_BYCOMMAND.0);
             let _ = CheckMenuRadioItem(
                 self.hmenu,
                 IDM_VIEW_DETAILS as u32,
@@ -1933,7 +1994,7 @@ impl AppState {
 
     fn update_status(&self) {
         fn plural(n: usize, word: &str) -> String {
-            format!("{n} {word}{}", if n == 1 { "" } else { "s" })
+            i18n::count(n, word, &format!("{word}s"))
         }
         let (mut folders, mut files, mut bytes) = (0usize, 0usize, 0u64);
         for r in self.rows.iter().filter(|r| !r.is_parent) {
@@ -1947,9 +2008,9 @@ impl AppState {
         let sel = self.selected_rows();
         let text = if sel.is_empty() {
             if folders > 0 {
-                format!("Total {} and {} bytes in {}", plural(folders, "folder"), fmt_num(bytes), plural(files, "file"))
+                trf!("Total {} and {} bytes in {}", plural(folders, "folder"), fmt_num(bytes), plural(files, "file"))
             } else {
-                format!("Total {} bytes in {}", fmt_num(bytes), plural(files, "file"))
+                trf!("Total {} bytes in {}", fmt_num(bytes), plural(files, "file"))
             }
         } else {
             let sf = sel.iter().filter(|r| r.is_dir).count();
@@ -1958,17 +2019,17 @@ impl AppState {
             let what = match (sf, sfi) {
                 (0, n) => plural(n, "file"),
                 (d, 0) => plural(d, "folder"),
-                (d, n) => format!("{} and {}", plural(d, "folder"), plural(n, "file")),
+                (d, n) => trf!("{} and {}", plural(d, "folder"), plural(n, "file")),
             };
-            format!("Selected {what}, {} bytes", fmt_num(sb))
+            trf!("Selected {}, {} bytes", what, fmt_num(sb))
         };
         let right = match &self.archive {
             Some(arc) => {
                 let info = arc.info();
                 let packed: u64 = arc.entries().iter().map(|e| e.packed).sum();
                 let unpacked: u64 = arc.entries().iter().map(|e| e.size).sum();
-                let ratio = if unpacked > 0 { format!(", ratio {}%", (packed * 100 / unpacked.max(1)).min(999)) } else { String::new() };
-                format!("{}{}{}", arc.kind().display_name(), if info.solid { ", solid" } else { "" }, ratio)
+                let ratio = if unpacked > 0 { trf!(", ratio {}%", (packed * 100 / unpacked.max(1)).min(999)) } else { String::new() };
+                format!("{}{}{}", arc.kind().display_name(), if info.solid { i18n::t(", solid") } else { "" }, ratio)
             }
             None => String::new(),
         };
@@ -2012,7 +2073,7 @@ impl AppState {
             }
             let mut r = RECT::default();
             let _ = GetWindowRect(self.up_btn, &mut r);
-            let _ = TrackPopupMenu(pop, TPM_LEFTALIGN | TPM_RIGHTBUTTON, r.left, r.bottom, Some(0), self.hwnd, None);
+            let _ = TrackPopupMenu(pop, popup_flags(), r.left, r.bottom, Some(0), self.hwnd, None);
             let _ = DestroyMenu(pop);
         }
     }
@@ -2048,7 +2109,7 @@ impl AppState {
         match res {
             Ok(_) => Some(names.into_iter().map(|n| dir.join(n)).filter(|p| p.exists()).collect()),
             Err(e) => {
-                msg_err(self.hwnd, "Stratum", &e.to_string());
+                msg_err(self.hwnd, "Stratum", &i18n::err(&e));
                 None
             }
         }
@@ -2102,7 +2163,7 @@ impl AppState {
     fn cmd_add(&mut self) {
         if let Some(ref arc) = self.archive {
             if !arc.kind().can_modify() {
-                msg_info(self.hwnd, "Stratum", &format!("{} archives are read-only. Stratum can extract them, but the format does not allow changing them.", arc.kind().display_name()));
+                msg_info(self.hwnd, "Stratum", &trf!("{} archives are read-only. Stratum can extract them, but the format does not allow changing them.", arc.kind().display_name()));
                 return;
             }
             let picked = pick_files_multi(self.hwnd, "Select files to add to the archive");
@@ -2137,7 +2198,7 @@ impl AppState {
         };
         let stub = sfx_stub();
         if req.make_sfx && !stub.is_file() {
-            msg_err(self.hwnd, "Stratum", &format!("The SFX module is missing:\n{}", stub.display()));
+            msg_err(self.hwnd, "Stratum", &format!("{}\n{}", i18n::t("The SFX module is missing:"), stub.display()));
             return;
         }
         let archive_path = req.archive_path;
@@ -2242,7 +2303,7 @@ impl AppState {
             let pw = arc.password().map(String::from);
             let path = item.archive.clone();
             let dest = item.dest.clone();
-            let title = format!("Extracting from {}", path.file_name().and_then(|s| s.to_str()).unwrap_or(""));
+            let title = trf!("Extracting from {}", path.file_name().and_then(|s| s.to_str()).unwrap_or(""));
             self.start_job(&title, PostJobAction::RefreshDisk, move |prog| {
                 let arc = Archive::open(&path, pw.as_deref())?;
                 let opts = ExtractOptions { overwrite: OverwriteMode::Ask, ..Default::default() };
@@ -2344,7 +2405,7 @@ impl AppState {
                         a.set_password(None);
                     }
                 }
-                msg_err(self.hwnd, "Stratum", &format!("{clean_name}\n\n{e}"));
+                msg_err(self.hwnd, "Stratum", &format!("{clean_name}\n\n{}", i18n::err(&e)));
             }
         }
     }
@@ -2363,8 +2424,8 @@ impl AppState {
         }
         let Some(idxs) = self.selected_indexes_in_archive().filter(|v| !v.is_empty()) else { return };
         let sel = self.selected_rows();
-        let what = if sel.len() == 1 { format!("\"{}\"", sel[0].name.trim_end_matches('*')) } else { format!("{} selected items", sel.len()) };
-        if !msg_confirm(self.hwnd, "Delete files", &format!("Do you wish to delete {what} from the archive?")) {
+        let what = if sel.len() == 1 { format!("\"{}\"", sel[0].name.trim_end_matches('*')) } else { trf!("{} selected items", sel.len()) };
+        if !msg_confirm(self.hwnd, "Delete files", &trf!("Do you wish to delete {} from the archive?", what)) {
             return;
         }
         self.run_modify(Modification { delete: idxs, ..Default::default() }, "Deleting");
@@ -2426,7 +2487,7 @@ impl AppState {
             let path = arc.path().to_path_buf();
             let pw = arc.password().map(String::from);
             let base = self.archive_folder.clone();
-            where_label = format!("{} (all folders)", path.display());
+            where_label = trf!("{} (all folders)", path.display());
             let _ = base;
             search = Box::new(move |masks, text, case, _sub| {
                 let masks = mask::parse_list(if masks.trim().is_empty() { "*" } else { masks });
@@ -2548,7 +2609,7 @@ impl AppState {
     fn cmd_virus_scan(&mut self) {
         let Some((path, _)) = self.tool_target() else { return };
         self.start_job("Scanning for viruses", PostJobAction::None, move |prog| {
-            prog.set_item(&format!("Microsoft Defender is scanning {}", path.display()));
+            prog.set_item(&trf!("Microsoft Defender is scanning {}", path.display()));
             prog.set_total(100);
             match shellops::virus_scan(&path) {
                 Ok((false, out)) => Ok(JobOutcome::Message { title: "Scan archive for viruses".into(), text: format!("No threats were found in\n{}\n\n{out}", path.display()), error: false }),
@@ -2606,7 +2667,7 @@ impl AppState {
                         results.push((src.clone(), Ok(out)));
                     }
                     Err(Error::Cancelled) => return Err(Error::Cancelled),
-                    Err(e) => results.push((src.clone(), Err(e.to_string()))),
+                    Err(e) => results.push((src.clone(), Err(i18n::err(&e)))),
                 }
             }
             Ok(JobOutcome::Converted(results))
@@ -2629,7 +2690,7 @@ impl AppState {
         let Some((src, pw)) = self.tool_target() else { return };
         let stub = sfx_stub();
         if !stub.is_file() {
-            msg_err(self.hwnd, "Stratum", &format!("The SFX module is missing:\n{}", stub.display()));
+            msg_err(self.hwnd, "Stratum", &format!("{}\n{}", i18n::t("The SFX module is missing:"), stub.display()));
             return;
         }
         let is_zip = detect_kind(&src) == Some(stratum_core::ArchiveKind::Zip) && stratum_core::split::volume_parts(&src).is_none();
@@ -2653,7 +2714,7 @@ impl AppState {
             let size = fs::metadata(&req.output).map(|m| m.len()).unwrap_or(0);
             Ok(JobOutcome::Message {
                 title: "Convert archive to SFX".into(),
-                text: format!("Created the self-extracting archive\n{}\n({} bytes)", req.output.display(), fmt_num(size)),
+                text: format!("{}\n{}\n{}", i18n::t("Created the self-extracting archive"), req.output.display(), trf!("({} bytes)", fmt_num(size))),
                 error: false,
             })
         });
@@ -2673,9 +2734,9 @@ impl AppState {
     fn cmd_benchmark(&mut self) {
         self.start_job("Benchmark", PostJobAction::None, move |prog| {
             let res = tools::benchmark(32, prog)?;
-            let mut text = String::from("Speed of the Stratum engine on 32 MB of generated data, using one thread:\n\n");
+            let mut text = format!("{}\n\n", i18n::t("Speed of the Stratum engine on 32 MB of generated data, using one thread:"));
             for r in res {
-                text.push_str(&format!("{}\n    Compression: {:.1} MB/s    Decompression: {:.1} MB/s    Ratio: {:.1}%\n\n", r.name, r.pack_mbs, r.unpack_mbs, r.ratio));
+                text.push_str(&format!("{}\n{}\n\n", r.name, trf!("    Compression: {} MB/s    Decompression: {} MB/s    Ratio: {}%", format!("{:.1}", r.pack_mbs), format!("{:.1}", r.unpack_mbs), format!("{:.1}", r.ratio))));
             }
             Ok(JobOutcome::Message { title: "Benchmark".into(), text, error: false })
         });
@@ -2713,6 +2774,8 @@ impl AppState {
             extract_path: self.settings.extract_path.clone(),
             default_format: self.settings.default_format,
             default_level: self.settings.default_level,
+            theme: self.settings.theme,
+            language: self.settings.language,
         };
         let Some(new) = tooldlg::settings_dialog(self.hwnd, &cur) else { return };
         let on: Vec<&str> = tooldlg::ASSOC_EXTS.iter().zip(&new.assoc).zip(&cur.assoc).filter(|((_, n), c)| **n && !**c).map(|((e, _), _)| *e).collect();
@@ -2737,7 +2800,42 @@ impl AppState {
             self.rebuild_tree();
         }
         self.apply_list_style();
+        if new.theme != self.settings.theme {
+            self.set_theme(new.theme);
+        }
         self.settings.save();
+        self.update_commands();
+        if new.language != self.settings.language {
+            self.set_language(new.language);
+        }
+    }
+
+    /// Switches light / dark / follow Windows, repainting everything that is open.
+    fn set_theme(&mut self, setting: usize) {
+        self.settings.theme = setting;
+        theme::init(setting);
+        theme::refresh(self.hwnd);
+        self.apply_list_style();
+        self.update_commands();
+    }
+
+    /// The language is fixed when windows are created, so changing it restarts Stratum
+    /// at the same place.
+    fn set_language(&mut self, setting: usize) {
+        if setting == self.settings.language {
+            return;
+        }
+        self.settings.language = setting;
+        self.settings.save();
+        if msg_confirm(self.hwnd, "Stratum", "Restart Stratum now to switch the language?") {
+            let here = self.current_location();
+            if let Ok(exe) = std::env::current_exe() {
+                let _ = std::process::Command::new(exe).arg(here).spawn();
+            }
+            unsafe {
+                let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+            }
+        }
         self.update_commands();
     }
 
@@ -2789,7 +2887,7 @@ impl AppState {
             let outcome = match std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| work(&mut progress))) {
                 Ok(Ok(o)) => o,
                 Ok(Err(e)) => JobOutcome::Error(e),
-                Err(_) => JobOutcome::Error(Error::Other("Internal error: the operation stopped unexpectedly.".into())),
+                Err(_) => JobOutcome::Error(Error::Other(i18n::t("Internal error: the operation stopped unexpectedly.").into())),
             };
             let boxed = Box::into_raw(Box::new(outcome));
             unsafe {
@@ -2844,7 +2942,7 @@ impl AppState {
             }
             JobOutcome::Tested(rep) => {
                 if rep.errors.is_empty() {
-                    msg_info(self.hwnd, "Test archived files", &format!("No errors found.\n\nTested {} file(s), {} bytes.", rep.files, fmt_num(rep.bytes)));
+                    msg_info(self.hwnd, "Test archived files", &trf!("No errors found.\n\nTested {} file(s), {} bytes.", rep.files, fmt_num(rep.bytes)));
                 } else {
                     msg_err(self.hwnd, "Diagnostic messages", &rep.errors.join("\n"));
                 }
@@ -2862,15 +2960,15 @@ impl AppState {
                 if failed {
                     msg_err(self.hwnd, "Convert archives", &text);
                 } else {
-                    msg_info(self.hwnd, "Convert archives", &format!("Converted {} archive(s):\n\n{text}", results.len()));
+                    msg_info(self.hwnd, "Convert archives", &trf!("Converted {} archive(s):\n\n{}", results.len(), text));
                 }
                 self.refresh_location();
             }
             JobOutcome::Repaired(rep) => {
                 let how = if rep.scanned { "The archive index was damaged, so Stratum scanned the file data." } else { "Every entry was read and checked." };
-                let mut text = format!("{how}\n\nRecovered {} item(s) into\n{}", rep.recovered, rep.output.display());
+                let mut text = trf!("{}\n\nRecovered {} item(s) into\n{}", i18n::t(how), rep.recovered, rep.output.display());
                 if !rep.failed.is_empty() {
-                    text.push_str(&format!("\n\nCould not recover {}:\n{}", rep.failed.len(), rep.failed.iter().take(20).cloned().collect::<Vec<_>>().join("\n")));
+                    text.push_str(&trf!("\n\nCould not recover {}:\n{}", rep.failed.len(), i18n::phrases(&rep.failed.iter().take(20).cloned().collect::<Vec<_>>().join("\n"))));
                 }
                 if rep.failed.is_empty() {
                     msg_info(self.hwnd, "Repair archive", &text);
@@ -2898,7 +2996,7 @@ impl AppState {
                         a.set_password(None);
                     }
                 }
-                msg_err(self.hwnd, "Stratum", &e.to_string());
+                msg_err(self.hwnd, "Stratum", &i18n::err(&e));
             }
         }
         match post {

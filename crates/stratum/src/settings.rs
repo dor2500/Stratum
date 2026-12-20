@@ -25,6 +25,10 @@ pub struct AppSettings {
     pub win_w: i32,
     pub win_h: i32,
     pub maximized: bool,
+    /// 0 = follow Windows, 1 = light, 2 = dark (see `theme`).
+    pub theme: usize,
+    /// 0 = Windows display language, 1 = English, 2 = Hebrew (see `i18n`).
+    pub language: usize,
 }
 
 impl Default for AppSettings {
@@ -47,6 +51,8 @@ impl Default for AppSettings {
             win_w: 900,
             win_h: 600,
             maximized: false,
+            theme: 0,
+            language: 0,
         }
     }
 }
@@ -110,6 +116,12 @@ impl AppSettings {
         if let Some(v) = get("default_level").and_then(|v| v.parse().ok()) {
             s.default_level = v;
         }
+        if let Some(v) = get("theme").and_then(|v| v.parse::<usize>().ok()) {
+            s.theme = v.min(2);
+        }
+        if let Some(v) = get("language").and_then(|v| v.parse::<usize>().ok()) {
+            s.language = v.min(2);
+        }
         if let Some(v) = get("win_x").and_then(|x| x.parse().ok()) {
             s.win_x = v;
         }
@@ -166,6 +178,8 @@ impl AppSettings {
         out.push_str(&format!("extract_path={}\n", self.extract_path));
         out.push_str(&format!("default_format={}\n", self.default_format));
         out.push_str(&format!("default_level={}\n", self.default_level));
+        out.push_str(&format!("theme={}\n", self.theme));
+        out.push_str(&format!("language={}\n", self.language));
         out.push_str(&format!("win_x={}\n", self.win_x));
         out.push_str(&format!("win_y={}\n", self.win_y));
         out.push_str(&format!("win_w={}\n", self.win_w));

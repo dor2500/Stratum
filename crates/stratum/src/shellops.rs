@@ -179,7 +179,7 @@ pub fn register_install() {
     let exe = exe_path();
     let dir = Path::new(&exe).parent().map(|p| p.to_string_lossy().into_owned()).unwrap_or_default();
     if let Some(link) = start_menu_link() {
-        let _ = create_shortcut(&link, &exe, "Stratum archive manager");
+        let _ = create_shortcut(&link, &exe, crate::i18n::t("Stratum archive manager"));
     }
     reg_set(UNINSTALL_KEY, Some("DisplayName"), "Stratum");
     reg_set(UNINSTALL_KEY, Some("DisplayVersion"), env!("CARGO_PKG_VERSION"));
@@ -401,8 +401,16 @@ pub fn type_name(name: &str, is_dir: bool) -> String {
     } else {
         String::new()
     };
+    // Windows gives the names in its own language; with Stratum set to English on a
+    // Hebrew Windows that would mix languages in one window, so use plain English names.
+    if !crate::i18n::he() && crate::i18n::system_is_hebrew() {
+        name.clear();
+        if key == "txt" {
+            name = "Text Document".into();
+        }
+    }
     if name.is_empty() {
-        name = if is_dir { "File folder".into() } else if key.is_empty() { "File".into() } else { format!("{} File", key.to_ascii_uppercase()) };
+        name = if is_dir { crate::i18n::t("File folder").into() } else if key.is_empty() { crate::i18n::t("File").into() } else { crate::trf!("{} File", key.to_ascii_uppercase()) };
     }
     TYPE_NAMES.with(|m| m.borrow_mut().insert(key, name.clone()));
     name
@@ -418,7 +426,7 @@ pub fn virus_scan(file: &Path) -> Result<(bool, String), String> {
         candidates.extend(v.into_iter().rev());
     }
     let Some(scanner) = candidates.into_iter().find(|p| p.is_file()) else {
-        return Err("Microsoft Defender (MpCmdRun.exe) was not found on this PC.".into());
+        return Err(crate::i18n::t("Microsoft Defender (MpCmdRun.exe) was not found on this PC.").into());
     };
     let out = std::process::Command::new(scanner)
         .args(["-Scan", "-ScanType", "3", "-DisableRemediation", "-File"])

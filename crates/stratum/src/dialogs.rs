@@ -32,13 +32,13 @@ use windows::Win32::UI::Shell::{
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW,
-    GetMessageW, GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW, MessageBoxW,
+    GetMessageW, GetWindowTextLengthW, GetWindowTextW, IsDialogMessageW,
     PostMessageW, RegisterClassExW, SendMessageW, SetWindowLongPtrW, SetWindowTextW,
     ShowWindow, TranslateMessage, BM_GETCHECK, BM_SETCHECK, BS_AUTOCHECKBOX, BS_AUTORADIOBUTTON,
     BS_DEFPUSHBUTTON, BS_GROUPBOX, BS_PUSHBUTTON, CB_ADDSTRING, CB_GETCURSEL, CB_SETCURSEL,
     CBS_DROPDOWN, CBS_DROPDOWNLIST, ES_AUTOHSCROLL, ES_MULTILINE, ES_PASSWORD, ES_WANTRETURN,
-    GWLP_USERDATA, HMENU, IDOK, IDYES, MB_ICONERROR, MB_ICONINFORMATION, MB_ICONWARNING, MB_OK,
-    MB_YESNO, MSG, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_SETFONT, WNDCLASSEXW, WS_BORDER,
+    GWLP_USERDATA, HMENU, IDOK, IDYES,
+    MSG, SW_SHOW, WM_CLOSE, WM_COMMAND, WM_CREATE, WM_SETFONT, WNDCLASSEXW, WS_BORDER,
     WS_CAPTION, WS_CHILD, WS_EX_DLGMODALFRAME, WS_GROUP, WS_HSCROLL, WS_POPUP,
     WS_SYSMENU, WS_TABSTOP, WS_VISIBLE, WS_VSCROLL,
 };
@@ -124,6 +124,40 @@ fn set_font(hwnd: HWND, font: HFONT) {
     }
 }
 
+/// Breaks `text` into lines that fit `width` pixels in `font`, only at spaces.
+/// Windows' own wrapping in right-to-left windows sometimes splits a Hebrew word in two.
+fn wrap_lines(text: &str, font: windows::Win32::Graphics::Gdi::HFONT, width: i32) -> String {
+    use windows::Win32::Graphics::Gdi::{GetDC, GetTextExtentPoint32W, ReleaseDC, SelectObject, HGDIOBJ};
+    unsafe {
+        let hdc = GetDC(None);
+        let old = SelectObject(hdc, HGDIOBJ(font.0));
+        let measure = |s: &str| {
+            let w: Vec<u16> = s.encode_utf16().collect();
+            let mut sz = windows::Win32::Foundation::SIZE::default();
+            let _ = GetTextExtentPoint32W(hdc, &w, &mut sz);
+            sz.cx
+        };
+        let mut out: Vec<String> = Vec::new();
+        for para in text.split('\n') {
+            let para = para.trim_end_matches('\r');
+            let mut line = String::new();
+            for word in para.split(' ') {
+                let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+                if !line.is_empty() && measure(&candidate) > width {
+                    out.push(std::mem::take(&mut line));
+                    line = word.to_string();
+                } else {
+                    line = candidate;
+                }
+            }
+            out.push(line);
+        }
+        SelectObject(hdc, old);
+        ReleaseDC(None, hdc);
+        out.join("\r\n")
+    }
+}
+
 pub fn ctrl(
     parent: HWND,
     class: &str,
@@ -138,7 +172,15 @@ pub fn ctrl(
     font: HFONT,
 ) -> HWND {
     let wc = to_wide(class);
-    let wt = to_wide(text);
+    let is_label = class.eq_ignore_ascii_case("STATIC") || class.eq_ignore_ascii_case("BUTTON");
+    let wt = to_wide(&if is_label { crate::i18n::tr(text) } else { text.to_string() });
+    // Multi-line Hebrew text is wrapped here: Windows' own wrapping in mirrored windows
+    // sometimes splits a word in two.
+    let wt = if crate::i18n::he() && class.eq_ignore_ascii_case("STATIC") && style & 0x1F == 0 && h >= 30 && text.contains(' ') {
+        to_wide(&wrap_lines(&crate::i18n::tr(text), font, sc(w) - 4))
+    } else {
+        wt
+    };
     unsafe {
         let hwnd = CreateWindowExW(
             windows::Win32::UI::WindowsAndMessaging::WINDOW_EX_STYLE(ex_style),
@@ -200,6 +242,16 @@ unsafe extern "system" fn dlg_wnd_proc(
     if !ptr.is_null() {
         let handler = &mut **ptr;
         match msg {
+            0x0014 /* WM_ERASEBKGND */ => {
+                if let Some(r) = crate::theme::erase(hwnd, wparam) {
+                    return r;
+                }
+            }
+            0x0133..=0x0138 => {
+                if let Some(r) = crate::theme::ctl_color(msg, wparam) {
+                    return r;
+                }
+            }
             WM_COMMAND => {
                 let id = (wparam.0 & 0xFFFF) as u16;
                 let code = ((wparam.0 >> 16) & 0xFFFF) as u16;
@@ -226,7 +278,7 @@ unsafe extern "system" fn dlg_wnd_proc(
 pub fn run_modal(parent: HWND, title: &str, w: i32, h: i32, build: impl FnOnce(HWND, HFONT) -> Box<dyn ModalHandler>) {
     register_dialog_class();
     let cls = to_wide("StratumDialogWnd");
-    let wt = to_wide(title);
+    let wt = to_wide(&crate::i18n::tr(title));
     let (w, h) = (sc(w), sc(h));
     let mut pr = RECT::default();
     unsafe {
@@ -237,7 +289,7 @@ pub fn run_modal(parent: HWND, title: &str, w: i32, h: i32, build: impl FnOnce(H
 
     unsafe {
         let hwnd = CreateWindowExW(
-            WS_EX_DLGMODALFRAME,
+            WS_EX_DLGMODALFRAME | crate::i18n::layout_ex(),
             PCWSTR(cls.as_ptr()),
             PCWSTR(wt.as_ptr()),
             WS_POPUP | WS_CAPTION | WS_SYSMENU,
@@ -290,6 +342,8 @@ pub fn run_modal(parent: HWND, title: &str, w: i32, h: i32, build: impl FnOnce(H
             let _ = SetWindowPos(hwnd, None, x.max(0), y.max(0), ow, oh, SWP_NOZORDER | SWP_NOACTIVATE);
         }
 
+        crate::theme::window(hwnd);
+        crate::theme::apply_children(hwnd);
         let _ = EnableWindow(parent, false);
         let _ = ShowWindow(hwnd, SW_SHOW);
 
@@ -308,28 +362,105 @@ pub fn run_modal(parent: HWND, title: &str, w: i32, h: i32, build: impl FnOnce(H
     }
 }
 
-pub fn msg_info(parent: HWND, title: &str, text: &str) {
-    let t = to_wide(title);
-    let m = to_wide(text);
-    unsafe {
-        MessageBoxW(Some(parent), PCWSTR(m.as_ptr()), PCWSTR(t.as_ptr()), MB_OK | MB_ICONINFORMATION);
+/// A message box drawn by Stratum itself, so it follows the interface language,
+/// right-to-left layout and dark mode. Returns the id of the button pressed.
+pub fn message_box(parent: HWND, title: &str, text: &str, icon: PCWSTR, buttons: &[(&str, u16)]) -> u16 {
+    use windows::Win32::Graphics::Gdi::{DrawTextW, GetDC, ReleaseDC, SelectObject, DT_CALCRECT, DT_EXPANDTABS, DT_NOPREFIX, DT_SINGLELINE, DT_WORDBREAK, HGDIOBJ};
+    struct State {
+        ids: Vec<u16>,
+        result: std::rc::Rc<std::cell::Cell<u16>>,
+        done: bool,
     }
+    impl ModalHandler for State {
+        fn on_command(&mut self, _h: HWND, id: u16, _c: u16) -> bool {
+            let pick = if self.ids.contains(&id) {
+                id
+            } else if id == 1 {
+                self.ids[0]
+            } else if id == 2 {
+                *self.ids.last().unwrap()
+            } else {
+                return false;
+            };
+            self.result.set(pick);
+            self.done = true;
+            true
+        }
+        fn done(&self) -> bool {
+            self.done
+        }
+    }
+    let text = crate::i18n::tr(text).replace("\r\n", "\n").replace('\n', "\r\n");
+    // Measure the text in 96-DPI units: widest line (capped), then the wrapped height.
+    let (tw, th) = unsafe {
+        let hdc = GetDC(None);
+        let old = SelectObject(hdc, HGDIOBJ(gui_font().0));
+        let mut wide: Vec<u16> = text.encode_utf16().collect();
+        let mut one = RECT { left: 0, top: 0, right: sc(2000), bottom: 0 };
+        let mut widest = 0;
+        for line in text.split("\r\n") {
+            let mut lw: Vec<u16> = line.encode_utf16().collect();
+            if lw.is_empty() {
+                continue;
+            }
+            one.right = sc(2000);
+            DrawTextW(hdc, &mut lw, &mut one, DT_CALCRECT | DT_SINGLELINE | DT_NOPREFIX | DT_EXPANDTABS);
+            widest = widest.max(one.right - one.left);
+        }
+        let w = widest.clamp(sc(220), sc(560));
+        let mut r = RECT { left: 0, top: 0, right: w, bottom: 0 };
+        DrawTextW(hdc, &mut wide, &mut r, DT_CALCRECT | DT_WORDBREAK | DT_NOPREFIX | DT_EXPANDTABS);
+        SelectObject(hdc, old);
+        ReleaseDC(None, hdc);
+        let d = dpi() as i32;
+        ((w * 96 + d - 1) / d + 4, ((r.bottom - r.top) * 96 + d - 1) / d + 4)
+    };
+    let icon_w = if icon.is_null() { 0 } else { 48 };
+    let n = buttons.len() as i32;
+    let btn_w = 88;
+    let width = (14 + icon_w + tw + 14).max(14 + n * (btn_w + 8) + 6).max(260);
+    let text_h = th.max(if icon.is_null() { 0 } else { 34 });
+    let result = std::rc::Rc::new(std::cell::Cell::new(*buttons.last().map(|b| &b.1).unwrap_or(&1)));
+    let r2 = result.clone();
+    let ids: Vec<u16> = buttons.iter().map(|b| b.1).collect();
+    run_modal(parent, title, width, text_h + 90, |h, f| {
+        if !icon.is_null() {
+            let st = ctrl(h, "STATIC", "", 0x0003 /* SS_ICON */, 0, 14, 14, 32, 32, 90, f);
+            unsafe {
+                if let Ok(hi) = windows::Win32::UI::Controls::LoadIconWithScaleDown(None, icon, sc(32), sc(32)) {
+                    SendMessageW(st, 0x0170 /* STM_SETICON */, Some(WPARAM(hi.0 as usize)), None);
+                }
+            }
+        }
+        let body = ctrl(h, "STATIC", "", 0x80 /* SS_NOPREFIX */, 0, 14 + icon_w, 14 + (text_h - th) / 2, tw, th, 91, f);
+        set_text(body, &if crate::i18n::he() { wrap_lines(&text, f, sc(tw) - 4) } else { text.clone() });
+        let y = 14 + text_h + 20;
+        let mut x = width - 14 - n * btn_w - (n - 1) * 8;
+        for (i, (label, id)) in buttons.iter().enumerate() {
+            let style = if i == 0 { BS_DEFPUSHBUTTON as u32 } else { BS_PUSHBUTTON as u32 } | WS_TABSTOP.0;
+            let b = ctrl(h, "BUTTON", label, style, 0, x, y, btn_w, 26, *id, f);
+            if i == 0 {
+                unsafe {
+                    let _ = SetFocus(Some(b));
+                }
+            }
+            x += btn_w + 8;
+        }
+        Box::new(State { ids, result: r2, done: false })
+    });
+    result.get()
+}
+
+pub fn msg_info(parent: HWND, title: &str, text: &str) {
+    message_box(parent, title, text, windows::Win32::UI::WindowsAndMessaging::IDI_INFORMATION, &[("OK", 1)]);
 }
 
 pub fn msg_err(parent: HWND, title: &str, text: &str) {
-    let t = to_wide(title);
-    let m = to_wide(text);
-    unsafe {
-        MessageBoxW(Some(parent), PCWSTR(m.as_ptr()), PCWSTR(t.as_ptr()), MB_OK | MB_ICONERROR);
-    }
+    message_box(parent, title, text, windows::Win32::UI::WindowsAndMessaging::IDI_ERROR, &[("OK", 1)]);
 }
 
 pub fn msg_confirm(parent: HWND, title: &str, text: &str) -> bool {
-    let t = to_wide(title);
-    let m = to_wide(text);
-    unsafe {
-        MessageBoxW(Some(parent), PCWSTR(m.as_ptr()), PCWSTR(t.as_ptr()), MB_YESNO | MB_ICONWARNING) == IDYES
-    }
+    message_box(parent, title, text, windows::Win32::UI::WindowsAndMessaging::IDI_WARNING, &[("Yes", IDYES.0 as u16), ("No", 7)]) == IDYES.0 as u16
 }
 
 // ============================================================================
@@ -342,7 +473,7 @@ pub fn pick_folder(parent: HWND, title: &str) -> Option<PathBuf> {
         let base: IFileDialog = windows::core::Interface::cast(&dlg).ok()?;
         let opts = base.GetOptions().ok()?;
         base.SetOptions(opts | FOS_PICKFOLDERS).ok()?;
-        let wt = to_wide(title);
+        let wt = to_wide(crate::i18n::t(title));
         base.SetTitle(PCWSTR(wt.as_ptr())).ok()?;
         if base.Show(Some(parent)).is_err() {
             return None;
@@ -361,9 +492,9 @@ pub fn pick_open_archive(parent: HWND) -> Option<PathBuf> {
         let base: IFileDialog = windows::core::Interface::cast(&dlg).ok()?;
         let opts = base.GetOptions().ok()?;
         base.SetOptions(opts | FOS_FILEMUSTEXIST).ok()?;
-        let n1 = to_wide("Archives");
+        let n1 = to_wide(crate::i18n::t("Archives"));
         let s1 = to_wide("*.zip;*.7z;*.rar;*.tar;*.gz;*.tgz;*.bz2;*.tbz2;*.xz;*.txz;*.001;*.jar;*.cbz;*.cbr");
-        let n2 = to_wide("All files");
+        let n2 = to_wide(crate::i18n::t("All files"));
         let s2 = to_wide("*.*");
         let filters = [
             COMDLG_FILTERSPEC { pszName: PCWSTR(n1.as_ptr()), pszSpec: PCWSTR(s1.as_ptr()) },
@@ -392,7 +523,7 @@ pub fn pick_files_multi(parent: HWND, title: &str) -> Vec<PathBuf> {
         if let Ok(opts) = base.GetOptions() {
             let _ = base.SetOptions(opts | FOS_ALLOWMULTISELECT | FOS_FILEMUSTEXIST);
         }
-        let wt = to_wide(title);
+        let wt = to_wide(crate::i18n::t(title));
         let _ = base.SetTitle(PCWSTR(wt.as_ptr()));
         if base.Show(Some(parent)).is_err() {
             return Vec::new();
@@ -497,7 +628,7 @@ pub fn ask_password(parent: HWND, archive_name: &str, subtitle: Option<&str>) ->
         }
     }
 
-    let prompt = subtitle.unwrap_or("Enter password for:");
+    let prompt = crate::i18n::tr(subtitle.unwrap_or("Enter password for:"));
     run_modal(parent, "Enter password", 390, 175, |hwnd, font| {
         ctrl(hwnd, "STATIC", &format!("{prompt}\n{archive_name}"), 0, 0, 14, 12, 345, 34, 100, font);
         let edit = ctrl(
@@ -740,7 +871,7 @@ pub fn ask_create(parent: HWND, suggested_path: &Path, default_format: usize, de
         ctrl(hwnd, "STATIC", "Compression &method", 0, 0, 14, 184, 236, 18, 121, font);
         let level_combo = ctrl(hwnd, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 14, 204, 236, 200, 122, font);
         for lvl in Level::ALL {
-            let wl = to_wide(lvl.display_name());
+            let wl = to_wide(crate::i18n::t(lvl.display_name()));
             unsafe {
                 SendMessageW(level_combo, CB_ADDSTRING, None, Some(LPARAM(wl.as_ptr() as isize)));
             }
@@ -1007,7 +1138,7 @@ pub fn show_info(parent: HWND, arc: &Archive) {
         "—".into()
     };
     let info = arc.info();
-    let text = format!(
+    let text = crate::trf!(
         "Archive: {}\r\nFormat: {}\r\nPhysical size: {} bytes ({} volume(s))\r\nFiles: {}, Folders: {}\r\nTotal size: {} bytes\r\nPacked size: {} bytes (Ratio: {})\r\nSolid: {}\r\nEncrypted headers: {}\r\nComment:\r\n{}",
         arc.path().display(),
         arc.kind().display_name(),
@@ -1018,9 +1149,9 @@ pub fn show_info(parent: HWND, arc: &Archive) {
         fmt_num(total_size),
         fmt_num(packed_size),
         ratio,
-        if info.solid { "Yes" } else { "No" },
-        if info.encrypted_headers { "Yes" } else { "No" },
-        info.comment.as_deref().unwrap_or("(none)")
+        crate::i18n::t(if info.solid { "Yes" } else { "No" }),
+        crate::i18n::t(if info.encrypted_headers { "Yes" } else { "No" }),
+        info.comment.as_deref().unwrap_or(crate::i18n::t("(none)"))
     );
 
     run_modal(parent, "Archive information", 460, 320, |hwnd, font| {
@@ -1142,8 +1273,8 @@ pub fn ask_replace_dialog(
     let cur_size = std::fs::metadata(existing).map(|m| m.len()).unwrap_or(0);
     let new_t = new_time
         .map(|d| d.format("%Y-%m-%d %H:%M").to_string())
-        .unwrap_or_else(|| "unknown".into());
-    let msg = format!(
+        .unwrap_or_else(|| crate::i18n::t("unknown").into());
+    let msg = crate::trf!(
         "The following file already exists:\n{}\n\nExisting size: {} bytes\nWith new file: {} bytes (modified: {})",
         existing.display(),
         fmt_num(cur_size),
@@ -1297,7 +1428,7 @@ impl ModalHandler for ProgressHandler {
             102 => {
                 let paused = !self.ctrl.pause.load(Ordering::Relaxed);
                 self.ctrl.pause.store(paused, Ordering::Relaxed);
-                set_text(self.pause_btn, if paused { "&Resume" } else { "&Pause" });
+                set_text(self.pause_btn, crate::i18n::t(if paused { "&Resume" } else { "&Pause" }));
                 true
             }
             2 => {
@@ -1329,7 +1460,7 @@ impl ProgressWin {
         } else {
             "--:--:--".into()
         };
-        set_text(self.time_label, &format!("Elapsed time  {}      Remaining time  {}", fmt_secs(secs), remaining));
+        set_text(self.time_label, &crate::trf!("Elapsed time  {}      Remaining time  {}", fmt_secs(secs), remaining));
         if pct != self.last_pct {
             self.last_pct = pct;
             set_text(self.hwnd, &format!("{pct}% {}", self.title));
@@ -1352,7 +1483,8 @@ fn fmt_secs(s: u64) -> String {
 pub fn create_progress_window(parent: HWND, title: &str, ctrl_arc: Arc<SharedJobControl>) -> ProgressWin {
     register_dialog_class();
     let cls = to_wide("StratumDialogWnd");
-    let wt = to_wide(title);
+    let title = crate::i18n::tr(title);
+    let wt = to_wide(&title);
     let mut pr = RECT::default();
     unsafe {
         let _ = windows::Win32::UI::WindowsAndMessaging::GetWindowRect(parent, &mut pr);
@@ -1364,7 +1496,7 @@ pub fn create_progress_window(parent: HWND, title: &str, ctrl_arc: Arc<SharedJob
 
     unsafe {
         let hwnd = CreateWindowExW(
-            WS_EX_DLGMODALFRAME,
+            WS_EX_DLGMODALFRAME | crate::i18n::layout_ex(),
             PCWSTR(cls.as_ptr()),
             PCWSTR(wt.as_ptr()),
             WS_POPUP | WS_CAPTION | WS_SYSMENU,
@@ -1396,13 +1528,15 @@ pub fn create_progress_window(parent: HWND, title: &str, ctrl_arc: Arc<SharedJob
         let raw = Box::into_raw(handler);
         SetWindowLongPtrW(hwnd, GWLP_USERDATA, raw as isize);
 
+        crate::theme::window(hwnd);
+        crate::theme::apply_children(hwnd);
         let _ = ShowWindow(hwnd, SW_SHOW);
         ProgressWin {
             hwnd,
             label,
             time_label,
             bar,
-            title: title.to_string(),
+            title,
             started: std::time::Instant::now(),
             last_pct: usize::MAX,
             handler: raw,

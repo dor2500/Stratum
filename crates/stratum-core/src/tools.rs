@@ -484,6 +484,9 @@ pub struct SfxConfig {
     pub silent: bool,
     /// Overwrite existing files without asking.
     pub overwrite: bool,
+    /// Translated title and text, as `("Title.he", "...")`: the SFX shows them when Windows
+    /// uses that language.
+    pub localized: Vec<(String, String)>,
 }
 
 pub const SFX_MARKER: &str = ";Stratum SFX";
@@ -501,6 +504,9 @@ impl SfxConfig {
         }
         if self.overwrite {
             s.push_str("Overwrite=1\r\n");
+        }
+        for (k, v) in &self.localized {
+            s.push_str(&format!("{k}={}\r\n", v.replace(['\r', '\n'], " ")));
         }
         s
     }
@@ -521,6 +527,7 @@ impl SfxConfig {
                 "setup" => c.setup = v,
                 "silent" => c.silent = v == "1",
                 "overwrite" => c.overwrite = v == "1",
+                key if key.starts_with("title.") || key.starts_with("text.") => c.localized.push((k.trim().to_string(), v)),
                 _ => {}
             }
         }

@@ -11,7 +11,7 @@ use windows::Win32::Graphics::Gdi::{
 use windows::Win32::Storage::FileSystem::{FILE_ATTRIBUTE_DIRECTORY, FILE_ATTRIBUTE_NORMAL};
 use windows::Win32::UI::Controls::{
     ImageList_Add, ImageList_Create, ImageList_Destroy, ImageList_GetIcon, HIMAGELIST,
-    IMAGE_LIST_DRAW_STYLE, ILC_COLOR32, ILC_MASK,
+    IMAGE_LIST_DRAW_STYLE, ILC_COLOR32, ILC_MASK, ILC_MIRROR,
 };
 use windows::Win32::UI::Shell::{
     SHGetFileInfoW, SHFILEINFOW, SHGFI_SMALLICON, SHGFI_SYSICONINDEX, SHGFI_USEFILEATTRIBUTES,
@@ -124,7 +124,7 @@ pub fn load_icons(dpi: u32) -> AppIcons {
     let sm_sz = ((16 * dpi) / 96).max(16) as i32;
 
     unsafe {
-        let toolbar = ImageList_Create(tb_sz, tb_sz, ILC_COLOR32 | ILC_MASK, 10, 2);
+        let toolbar = ImageList_Create(tb_sz, tb_sz, ILC_COLOR32 | ILC_MASK | ILC_MIRROR, 10, 2);
         add_svg(toolbar, include_bytes!("../../../assets/icons/add.svg"), tb_sz);
         add_svg(toolbar, include_bytes!("../../../assets/icons/extract.svg"), tb_sz);
         add_svg(toolbar, include_bytes!("../../../assets/icons/test.svg"), tb_sz);

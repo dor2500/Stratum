@@ -4,9 +4,13 @@
 
 <p align="center">A fast, native archive manager for Windows, written in <b>Rust</b>, with the classic WinRAR-style interface.</p>
 
-<p align="center"><a href="https://github.com/dor2500/Stratum/releases/latest"><b>Download the latest release</b></a></p>
+<p align="center"><a href="https://github.com/dor2500/Stratum/releases/latest"><b>Download the latest release</b></a> · <a href="https://dor2500.github.io/Stratum/">Website</a> · English and עברית · light and dark</p>
 
 ![Stratum showing the contents of a ZIP archive](docs/screenshot-archive.png)
+
+| ![Stratum in Hebrew, dark mode](docs/screenshot-he-dark.png) | ![Stratum in English, dark mode](docs/screenshot-en-dark.png) |
+|---|---|
+| Hebrew, right to left, dark | English, dark |
 
 ## Download
 
@@ -32,6 +36,8 @@ Windows 10 or 11, 64-bit.
 | **File manager** | Browse folders and drives, optional folder tree, address bar with history, Favorites, copy and paste files, drag files in and out, Recycle Bin delete, rename |
 | **Explorer** | Right-click *Open with Stratum*, *Extract files…*, *Extract Here*, *Extract to "name\"*, *Add to archive…*; file associations you can turn on per type |
 | **Look** | Menu bar, large toolbar, address bar, folder tree, sortable file list with `..`, status bar; sharp at any DPI |
+| **Languages** | English and Hebrew. Hebrew mirrors the whole interface right to left. Stratum follows the Windows display language; change it in *Options > Language* |
+| **Dark mode** | Light, dark, or following Windows (*Options > Theme*): menus, toolbar, lists, dialogs, title bars and the SFX window all switch |
 
 RAR archives can be opened and extracted but not created: the RAR format is proprietary and its licence does not allow other tools to create RAR files.
 
@@ -43,6 +49,10 @@ RAR archives can be opened and extracted but not created: the RAR format is prop
 | **Add**: format, compression, volumes, password, SFX and test options | **Extract To**: destination and overwrite mode |
 | ![Browsing a folder](docs/screenshot-folder.png) | ![Self-extracting archive](docs/screenshot-sfx.png) |
 | Browsing folders on disk | A self-extracting archive made with Stratum |
+| ![Add dialog in Hebrew](docs/screenshot-he-add.png) | ![Settings in Hebrew](docs/screenshot-he-settings.png) |
+| The Add dialog in Hebrew | Settings, with Theme and Language |
+| ![Self-extracting archive in Hebrew](docs/screenshot-he-sfx.png) | |
+| A self-extracting archive opened on a Hebrew, dark Windows | |
 
 ## Keyboard
 
@@ -71,11 +81,11 @@ Stratum.exe --extract a.zip                open the extraction dialog
 Stratum.exe --extract-here a.zip [b.7z …]  extract next to each archive
 Stratum.exe --extract-to a.zip [b.7z …]    extract each into a folder named after it
 Stratum.exe --add file-or-folder […]       open the Add dialog for these items
-Stratum.exe --make-sfx in.zip out.exe [Title=…] [Text=…] [Path=…] [Setup=…] [Silent=1] [Overwrite=1]
+Stratum.exe --make-sfx in.zip out.exe [Title=…] [Text=…] [Title.he=…] [Text.he=…] [Path=…] [Setup=…] [Silent=1] [Overwrite=1]
 Stratum.exe --uninstall                    remove Stratum's Explorer integration and files
 ```
 
-`Path=` may use environment variables, for example `Path=%LOCALAPPDATA%\MyApp`. `Setup=` runs a program from the extracted files when extraction finishes.
+`Path=` may use environment variables, for example `Path=%LOCALAPPDATA%\MyApp`. `Setup=` runs a program from the extracted files when extraction finishes. `Title.he=` and `Text.he=` are shown instead of `Title=` and `Text=` on PCs whose Windows language is Hebrew. The SFX window follows that PC's language and light or dark setting.
 
 ## Build
 
@@ -91,7 +101,8 @@ This runs the tests and writes the program folder, the portable ZIP and the inst
 
 ```
 crates/stratum-core      pure-Rust archive engine, plus repair, convert, SFX and benchmark tools
-crates/stratum           native Win32 interface (ListView, TreeView, toolbar, status bar, dialogs)
+crates/stratum           native Win32 interface (ListView, TreeView, toolbar, status bar, dialogs);
+                         i18n.rs holds the Hebrew strings, theme.rs the dark mode
 crates/stratum-sfx       the self-extracting archive module (StratumSFX.exe)
 crates/stratum-shellext  Windows 11 Explorer context menu (IExplorerCommand DLL)
 assets/icons             original SVG icons, rasterized at runtime with resvg

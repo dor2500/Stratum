@@ -1,4 +1,4 @@
-<#
+﻿<#
 .SYNOPSIS
     Builds Stratum into .\artifacts:
       artifacts\Stratum\                      the program folder
@@ -42,6 +42,8 @@ Compress-Archive -Path (Join-Path $out '*') -DestinationPath $payload
 $sfxArgs = @('--make-sfx', "`"$payload`"", "`"$setup`"",
     "`"Title=Stratum $version Setup`"",
     "`"Text=Stratum $version will be installed for your user account, with Explorer menu items. Stratum opens the archive types no other program has claimed; you can change this later in Options > Settings.`"",
+    "`"Title.he=התקנת Stratum $version`"",
+    "`"Text.he=Stratum $version יותקן עבור המשתמש שלך, עם פריטים בתפריט הקליק הימני של Explorer. Stratum פותח את סוגי הארכיונים ששום תוכנה אחרת לא תפסה; אפשר לשנות זאת אחר כך באפשרויות > הגדרות.`"",
     '"Path=%LOCALAPPDATA%\Programs\Stratum"',
     '"Setup=Stratum.exe --register-install"',
     'Overwrite=1')

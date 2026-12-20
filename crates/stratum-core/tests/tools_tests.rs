@@ -113,6 +113,7 @@ fn sfx_config_round_trip() {
         setup: "App.exe --install".into(),
         silent: true,
         overwrite: true,
+        localized: vec![("Title.he".into(), "התקנה".into()), ("Text.he".into(), "שלום".into())],
     };
     assert_eq!(SfxConfig::from_comment(&c.to_comment()), Some(c));
     assert_eq!(SfxConfig::from_comment("just a comment"), None);

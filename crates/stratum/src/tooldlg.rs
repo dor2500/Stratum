@@ -47,7 +47,7 @@ fn enable(h: HWND, on: bool) {
 
 fn combo_fill(h: HWND, items: &[&str], sel: usize) {
     for it in items {
-        let w = to_wide(it);
+        let w = to_wide(crate::i18n::t(it));
         unsafe {
             SendMessageW(h, CB_ADDSTRING, None, Some(LPARAM(w.as_ptr() as isize)));
         }
@@ -69,7 +69,7 @@ const GRP: u32 = BS_GROUPBOX as u32;
 
 pub fn lv_columns(lv: HWND, cols: &[(&str, i32)]) {
     for (i, (title, w)) in cols.iter().enumerate() {
-        let mut t = to_wide(title);
+        let mut t = to_wide(crate::i18n::t(title));
         let c = LVCOLUMNW {
             mask: LVCF_TEXT | LVCF_WIDTH,
             cx: sc(*w),
@@ -262,7 +262,7 @@ pub fn find_files(parent: HWND, where_label: &str, search: Searcher) -> Option<S
     }
     impl S {
         fn run(&mut self) {
-            set_text(self.status, "Searching...");
+            set_text(self.status, crate::i18n::t("Searching..."));
             unsafe {
                 SendMessageW(self.list, LVM_DELETEALLITEMS, None, None);
             }
@@ -271,7 +271,7 @@ pub fn find_files(parent: HWND, where_label: &str, search: Searcher) -> Option<S
                 let (folder, name) = h.path.rsplit_once(['/', '\\']).unwrap_or(("", h.path.as_str()));
                 lv_row(self.list, i, &[name, &fmt_num(h.size), &h.modified, folder]);
             }
-            set_text(self.status, &format!("Found {} file(s)", self.hits.len()));
+            set_text(self.status, &crate::trf!("Found {} file(s)", self.hits.len()));
         }
         fn choose(&mut self) -> bool {
             if let Some(i) = lv_selected(self.list) {
@@ -317,7 +317,7 @@ pub fn find_files(parent: HWND, where_label: &str, search: Searcher) -> Option<S
     let o = out.clone();
     let mut search = Some(search);
     run_modal(parent, "Find files", 640, 520, |h, f| {
-        ctrl(h, "STATIC", &format!("Search in: {where_label}"), 0x0000_C000, 0, 14, 12, 600, 18, 99, f);
+        ctrl(h, "STATIC", &crate::trf!("Search in: {}", where_label), 0x0000_C000, 0, 14, 12, 600, 18, 99, f);
         ctrl(h, "STATIC", "File names to find", 0, 0, 14, 40, 140, 18, 100, f);
         let masks = ctrl(h, "EDIT", "*", EDIT, 0, 160, 37, 300, 24, 101, f);
         ctrl(h, "STATIC", "String to find", 0, 0, 14, 72, 140, 18, 102, f);
@@ -410,6 +410,8 @@ pub struct SettingsData {
     pub extract_path: String,
     pub default_format: usize,
     pub default_level: usize,
+    pub theme: usize,
+    pub language: usize,
 }
 
 pub fn settings_dialog(parent: HWND, cur: &SettingsData) -> Option<SettingsData> {
@@ -421,6 +423,8 @@ pub fn settings_dialog(parent: HWND, cur: &SettingsData) -> Option<SettingsData>
         path: HWND,
         fmt: HWND,
         lvl: HWND,
+        theme: HWND,
+        lang: HWND,
         done: bool,
         out: Rc<RefCell<Option<SettingsData>>>,
     }
@@ -429,6 +433,8 @@ pub fn settings_dialog(parent: HWND, cur: &SettingsData) -> Option<SettingsData>
             match id {
                 1 => {
                     *self.out.borrow_mut() = Some(SettingsData {
+                        theme: combo_sel(self.theme),
+                        language: combo_sel(self.lang),
                         assoc: self.assoc.iter().map(|&h| checked(h)).collect(),
                         shell_menu: checked(self.shell),
                         show_tree: checked(self.tree),
@@ -488,30 +494,36 @@ pub fn settings_dialog(parent: HWND, cur: &SettingsData) -> Option<SettingsData>
         set_checked(shell, cur.shell_menu);
         ctrl(h, "STATIC", "Adds Open, Extract files, Extract Here, Extract to <folder> and Add to archive to the Explorer right-click menu.", 0, 0, 340, 80, 185, 90, 102, f);
 
-        ctrl(h, "BUTTON", "Interface", GRP, 0, 14, 190, 522, 64, 103, f);
+        ctrl(h, "BUTTON", "Interface", GRP, 0, 14, 190, 522, 100, 103, f);
         let tree = ctrl(h, "BUTTON", "Show folder tree", CHK, 0, 28, 214, 180, 22, 133, f);
         set_checked(tree, cur.show_tree);
-        let grid = ctrl(h, "BUTTON", "Show grid lines in file list", CHK, 0, 230, 214, 260, 22, 134, f);
+        let grid = ctrl(h, "BUTTON", "Show grid lines in file list", CHK, 0, 230, 214, 290, 22, 134, f);
         set_checked(grid, cur.grid_lines);
+        ctrl(h, "STATIC", "Theme", 0, 0, 28, 252, 76, 18, 109, f);
+        let theme = ctrl(h, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 106, 248, 134, 200, 138, f);
+        combo_fill(theme, &["System default", "Light", "Dark"], cur.theme);
+        ctrl(h, "STATIC", "Language", 0, 0, 262, 252, 60, 18, 111, f);
+        let lang = ctrl(h, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 324, 248, 196, 200, 139, f);
+        combo_fill(lang, &["Automatic", "English", "עברית"], cur.language);
 
-        ctrl(h, "BUTTON", "Compression defaults", GRP, 0, 14, 264, 522, 64, 104, f);
-        ctrl(h, "STATIC", "Format", 0, 0, 28, 292, 60, 18, 105, f);
-        let fmt = ctrl(h, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 90, 288, 150, 200, 135, f);
+        ctrl(h, "BUTTON", "Compression defaults", GRP, 0, 14, 300, 522, 64, 104, f);
+        ctrl(h, "STATIC", "Format", 0, 0, 28, 328, 76, 18, 105, f);
+        let fmt = ctrl(h, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 106, 324, 134, 200, 135, f);
         let names: Vec<&str> = CreateFormat::ALL.iter().map(|c| c.display_name()).collect();
         combo_fill(fmt, &names, cur.default_format);
-        ctrl(h, "STATIC", "Method", 0, 0, 262, 292, 60, 18, 106, f);
-        let lvl = ctrl(h, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 324, 288, 196, 200, 136, f);
+        ctrl(h, "STATIC", "Method", 0, 0, 262, 328, 60, 18, 106, f);
+        let lvl = ctrl(h, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 324, 324, 196, 200, 136, f);
         let lnames: Vec<&str> = Level::ALL.iter().map(|l| l.display_name()).collect();
         combo_fill(lvl, &lnames, cur.default_level);
 
-        ctrl(h, "BUTTON", "Paths", GRP, 0, 14, 338, 522, 64, 107, f);
-        ctrl(h, "STATIC", "Extract to", 0, 0, 28, 366, 70, 18, 108, f);
-        let path = ctrl(h, "EDIT", &cur.extract_path, EDIT, 0, 100, 362, 330, 24, 137, f);
-        ctrl(h, "BUTTON", "Browse...", BTN, 0, 438, 361, 84, 26, 140, f);
+        ctrl(h, "BUTTON", "Paths", GRP, 0, 14, 374, 522, 64, 107, f);
+        ctrl(h, "STATIC", "Extract to", 0, 0, 28, 402, 70, 18, 108, f);
+        let path = ctrl(h, "EDIT", &cur.extract_path, EDIT, 0, 100, 398, 330, 24, 137, f);
+        ctrl(h, "BUTTON", "Browse...", BTN, 0, 438, 397, 84, 26, 140, f);
 
-        ctrl(h, "BUTTON", "OK", DEF, 0, 366, 414, 80, 26, 1, f);
-        ctrl(h, "BUTTON", "Cancel", BTN, 0, 456, 414, 80, 26, 2, f);
-        Box::new(S { assoc, shell, tree, grid, path, fmt, lvl, done: false, out: o })
+        ctrl(h, "BUTTON", "OK", DEF, 0, 366, 450, 80, 26, 1, f);
+        ctrl(h, "BUTTON", "Cancel", BTN, 0, 456, 450, 80, 26, 2, f);
+        Box::new(S { assoc, shell, tree, grid, path, fmt, lvl, theme, lang, done: false, out: o })
     });
     let r = out.borrow_mut().take();
     r
@@ -558,6 +570,7 @@ pub fn sfx_dialog(parent: HWND, suggested: &std::path::Path, app_name: &str) -> 
                             setup: get_text(self.setup).trim().to_string(),
                             silent: checked(self.silent),
                             overwrite: checked(self.overwrite),
+                            localized: Vec::new(),
                         },
                     });
                     self.done = true;
@@ -814,7 +827,7 @@ pub fn about(parent: HWND, icon: HICON) {
         let big = crate::dialogs::font_of_size(16, true);
         let t = ctrl(h, "STATIC", "Stratum", 0, 0, 88, 18, 300, 32, 101, big);
         let _ = t;
-        ctrl(h, "STATIC", &format!("Version {}  (64-bit)", env!("CARGO_PKG_VERSION")), 0, 0, 88, 52, 330, 18, 102, f);
+        ctrl(h, "STATIC", &crate::trf!("Version {}  (64-bit)", env!("CARGO_PKG_VERSION")), 0, 0, 88, 52, 330, 18, 102, f);
         ctrl(h, "STATIC", "A fast archive manager for Windows, written in Rust.\r\n\r\nCreates ZIP, 7Z, TAR, TAR.GZ and TAR.XZ archives and self-extracting .exe files. Opens and extracts RAR / RAR5, 7Z, ZIP, TAR, GZ, BZ2, XZ and split volumes.\r\n\r\nFree software under the MIT licence.", 0, 0, 88, 80, 350, 128, 103, f);
         ctrl(h, "BUTTON", "&Home page", BTN, 0, 88, 216, 100, 26, 105, f);
         ctrl(h, "BUTTON", "OK", DEF, 0, 350, 216, 86, 26, 1, f);

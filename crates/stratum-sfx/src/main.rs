@@ -62,10 +62,134 @@ fn parse_config(comment: &str) -> Config {
             "setup" => c.setup = v,
             "silent" => c.silent = v == "1",
             "overwrite" => c.overwrite = v == "1",
+            "title.he" if HEBREW.load(Ordering::Relaxed) => c.title = v,
+            "text.he" if HEBREW.load(Ordering::Relaxed) => c.text = v,
             _ => {}
         }
     }
     c
+}
+
+// ---------------------------------------------------------------------------
+// Language and theme of the PC the archive is opened on
+// ---------------------------------------------------------------------------
+
+static HEBREW: AtomicBool = AtomicBool::new(false);
+static DARK: AtomicBool = AtomicBool::new(false);
+static mut DARK_BRUSH: isize = 0;
+const DARK_BG: u32 = 0x00202020;
+const DARK_FIELD: u32 = 0x00191919;
+const DARK_TEXT: u32 = 0x00EBEBEB;
+
+/// Hebrew text for the fixed strings, when Windows shows Hebrew.
+fn t(s: &str) -> &str {
+    if !HEBREW.load(Ordering::Relaxed) {
+        return s;
+    }
+    match s {
+        "Destination folder" => "תיקיית יעד",
+        "B&rowse..." => "&עיון...",
+        "Password" => "סיסמה",
+        "&Extract" => "&חלץ",
+        "&Install" => "&התקן",
+        "Cancel" => "ביטול",
+        "Please enter a destination folder." => "הזן תיקיית יעד.",
+        "Press Extract to unpack the files to the destination folder. Use Browse to choose another folder." =>
+            "לחץ על \"חלץ\" כדי לפרוס את הקבצים לתיקיית היעד. לחץ על \"עיון\" כדי לבחור תיקייה אחרת.",
+        "This is the Stratum self-extracting module.\n\nStratum adds it in front of a ZIP archive to make an .exe that unpacks itself (Tools > Convert archive to SFX)." =>
+            "זהו רכיב החילוץ העצמי של Stratum.\n\nStratum מצרף אותו לפני ארכיון ZIP כדי ליצור קובץ exe שמחלץ את עצמו (כלים > המרת ארכיון ל-SFX).",
+        "Stratum SFX" => "Stratum SFX",
+        "The password is incorrect." => "הסיסמה שגויה.",
+        "The archive is damaged:" => "הארכיון פגום:",
+        "Extracting" => "מחלץ",
+        "self-extracting archive" => "ארכיון שמחלץ את עצמו",
+        "file(s) already exist in the destination folder.\nReplace them?" => "קבצים כבר קיימים בתיקיית היעד.\nלהחליף אותם?",
+        _ => s,
+    }
+}
+
+fn init_locale() {
+    let lang = unsafe { windows::Win32::Globalization::GetUserDefaultUILanguage() };
+    HEBREW.store(lang & 0x3FF == 0x0D, Ordering::Relaxed);
+    let key = wide(r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize");
+    let val = wide("AppsUseLightTheme");
+    let mut data: u32 = 1;
+    let mut size = 4u32;
+    let ok = unsafe {
+        windows::Win32::System::Registry::RegGetValueW(
+            windows::Win32::System::Registry::HKEY_CURRENT_USER,
+            PCWSTR(key.as_ptr()),
+            PCWSTR(val.as_ptr()),
+            windows::Win32::System::Registry::RRF_RT_REG_DWORD,
+            None,
+            Some(&mut data as *mut u32 as *mut c_void),
+            Some(&mut size),
+        )
+    };
+    DARK.store(ok.is_ok() && data == 0, Ordering::Relaxed);
+    if HEBREW.load(Ordering::Relaxed) {
+        unsafe {
+            let _ = SetProcessDefaultLayout(1); // LAYOUT_RTL
+        }
+    }
+}
+
+fn dark_brush() -> windows::Win32::Graphics::Gdi::HBRUSH {
+    unsafe {
+        if DARK_BRUSH == 0 {
+            DARK_BRUSH = windows::Win32::Graphics::Gdi::CreateSolidBrush(windows::Win32::Foundation::COLORREF(DARK_BG)).0 as isize;
+        }
+        windows::Win32::Graphics::Gdi::HBRUSH(DARK_BRUSH as *mut c_void)
+    }
+}
+
+fn theme_control(h: HWND, class: &str) {
+    if !DARK.load(Ordering::Relaxed) {
+        return;
+    }
+    let name = match class {
+        "EDIT" => "DarkMode_CFD",
+        "BUTTON" => "DarkMode_Explorer",
+        _ => return,
+    };
+    let w = wide(name);
+    unsafe {
+        let _ = windows::Win32::UI::Controls::SetWindowTheme(h, PCWSTR(w.as_ptr()), PCWSTR::null());
+    }
+}
+
+/// Breaks `text` into lines that fit `width` pixels in `font`, only at spaces.
+/// Windows' own wrapping in right-to-left windows sometimes splits a Hebrew word in two.
+fn wrap_lines(text: &str, font: windows::Win32::Graphics::Gdi::HFONT, width: i32) -> String {
+    use windows::Win32::Graphics::Gdi::{GetDC, GetTextExtentPoint32W, ReleaseDC, SelectObject, HGDIOBJ};
+    unsafe {
+        let hdc = GetDC(None);
+        let old = SelectObject(hdc, HGDIOBJ(font.0));
+        let measure = |s: &str| {
+            let w: Vec<u16> = s.encode_utf16().collect();
+            let mut sz = windows::Win32::Foundation::SIZE::default();
+            let _ = GetTextExtentPoint32W(hdc, &w, &mut sz);
+            sz.cx
+        };
+        let mut out: Vec<String> = Vec::new();
+        for para in text.split('\n') {
+            let para = para.trim_end_matches('\r');
+            let mut line = String::new();
+            for word in para.split(' ') {
+                let candidate = if line.is_empty() { word.to_string() } else { format!("{line} {word}") };
+                if !line.is_empty() && measure(&candidate) > width {
+                    out.push(std::mem::take(&mut line));
+                    line = word.to_string();
+                } else {
+                    line = candidate;
+                }
+            }
+            out.push(line);
+        }
+        SelectObject(hdc, old);
+        ReleaseDC(None, hdc);
+        out.join("\r\n")
+    }
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -114,7 +238,7 @@ struct Job {
 /// Extracts every entry of the ZIP appended to `exe` into `dest`.
 fn extract_all(job: &Job, mut on_progress: impl FnMut(u32, &str)) -> Result<(), String> {
     let file = File::open(&job.exe).map_err(|e| e.to_string())?;
-    let mut za = zip::ZipArchive::new(file).map_err(|e| format!("The archive is damaged: {e}"))?;
+    let mut za = zip::ZipArchive::new(file).map_err(|e| format!("{} {e}", t("The archive is damaged:")))?;
     fs::create_dir_all(&job.dest).map_err(|e| format!("{}: {e}", job.dest.display()))?;
     let total: u64 = (0..za.len()).filter_map(|i| za.by_index_raw(i).ok().map(|f| f.size())).sum::<u64>().max(1);
     let mut done = 0u64;
@@ -127,7 +251,7 @@ fn extract_all(job: &Job, mut on_progress: impl FnMut(u32, &str)) -> Result<(), 
             None => za.by_index(i),
         }
         .map_err(|e| match e {
-            zip::result::ZipError::InvalidPassword => "The password is incorrect.".to_string(),
+            zip::result::ZipError::InvalidPassword => t("The password is incorrect.").to_string(),
             e => e.to_string(),
         })?;
         let Some(rel) = entry.enclosed_name() else { continue };
@@ -208,7 +332,7 @@ fn start_extract() {
     let u = ui();
     let dest = PathBuf::from(get_text(u.dest).trim());
     if dest.as_os_str().is_empty() {
-        message(Some(u.hwnd), "Please enter a destination folder.", &u.cfg.title, MB_ICONWARNING);
+        message(Some(u.hwnd), t("Please enter a destination folder."), &u.cfg.title, MB_ICONWARNING);
         return;
     }
     if !u.cfg.overwrite {
@@ -216,7 +340,7 @@ fn start_extract() {
         if n > 0
             && message(
                 Some(u.hwnd),
-                &format!("{n} file(s) already exist in the destination folder.\nReplace them?"),
+                &format!("{n} {}", t("file(s) already exist in the destination folder.\nReplace them?")),
                 &u.cfg.title,
                 MB_YESNO | MB_ICONQUESTION,
             ) != IDYES
@@ -295,7 +419,7 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 SendMessageW(u.bar, PBM_SETPOS, Some(WPARAM(wp.0)), None);
                 let name = *Box::from_raw(lp.0 as *mut String);
                 if !name.is_empty() {
-                    set_text(u.status, &format!("Extracting {name}"));
+                    set_text(u.status, &format!("{} {name}", t("Extracting")));
                 }
                 return LRESULT(0);
             }
@@ -322,6 +446,20 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 }
                 return LRESULT(0);
             }
+            WM_CTLCOLORSTATIC | WM_CTLCOLOREDIT | WM_CTLCOLORBTN if DARK.load(Ordering::Relaxed) => {
+                let hdc = windows::Win32::Graphics::Gdi::HDC(wp.0 as *mut c_void);
+                windows::Win32::Graphics::Gdi::SetTextColor(hdc, windows::Win32::Foundation::COLORREF(DARK_TEXT));
+                let edit = msg == WM_CTLCOLOREDIT;
+                windows::Win32::Graphics::Gdi::SetBkColor(hdc, windows::Win32::Foundation::COLORREF(if edit { DARK_FIELD } else { DARK_BG }));
+                if edit {
+                    static mut FIELD: isize = 0;
+                    if FIELD == 0 {
+                        FIELD = windows::Win32::Graphics::Gdi::CreateSolidBrush(windows::Win32::Foundation::COLORREF(DARK_FIELD)).0 as isize;
+                    }
+                    return LRESULT(FIELD);
+                }
+                return LRESULT(dark_brush().0 as isize);
+            }
             WM_CLOSE => {
                 if u.running {
                     u.cancel.store(true, Ordering::Relaxed);
@@ -341,12 +479,13 @@ unsafe extern "system" fn wnd_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 }
 
 fn main() {
+    init_locale();
     let exe = std::env::current_exe().unwrap_or_default();
     let archive = File::open(&exe).ok().and_then(|f| zip::ZipArchive::new(f).ok());
     let Some(mut za) = archive else {
         message(
             None,
-            "This is the Stratum self-extracting module.\n\nStratum adds it in front of a ZIP archive to make an .exe that unpacks itself (Tools > Convert archive to SFX).",
+            t("This is the Stratum self-extracting module.\n\nStratum adds it in front of a ZIP archive to make an .exe that unpacks itself (Tools > Convert archive to SFX)."),
             "Stratum SFX",
             MB_ICONINFORMATION,
         );
@@ -364,7 +503,7 @@ fn main() {
     };
     let name = exe.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     if cfg.title.is_empty() {
-        cfg.title = format!("{name} - Stratum self-extracting archive");
+        cfg.title = format!("{name} - Stratum {}", t("self-extracting archive"));
     }
 
     if cfg.silent && !encrypted {
@@ -397,7 +536,7 @@ fn main() {
         hInstance: hinst,
         hIcon: icon,
         hCursor: unsafe { LoadCursorW(None, IDC_ARROW).unwrap_or_default() },
-        hbrBackground: unsafe { GetSysColorBrush(COLOR_BTNFACE) },
+        hbrBackground: if DARK.load(Ordering::Relaxed) { dark_brush() } else { unsafe { GetSysColorBrush(COLOR_BTNFACE) } },
         lpszClassName: PCWSTR(cls.as_ptr()),
         ..Default::default()
     };
@@ -430,14 +569,23 @@ fn main() {
         )
         .unwrap()
     };
+    unsafe {
+        let on = windows::core::BOOL(DARK.load(Ordering::Relaxed) as i32);
+        let _ = windows::Win32::Graphics::Dwm::DwmSetWindowAttribute(
+            hwnd,
+            windows::Win32::Graphics::Dwm::DWMWINDOWATTRIBUTE(20),
+            &on as *const _ as *const c_void,
+            4,
+        );
+    }
     let mk = |class: &str, text: &str, style: u32, ex: u32, x: i32, y: i32, cw: i32, ch: i32, id: u16| -> HWND {
         let c = wide(class);
-        let t = wide(text);
+        let tw = wide(t(text));
         unsafe {
             let hw = CreateWindowExW(
                 WINDOW_EX_STYLE(ex),
                 PCWSTR(c.as_ptr()),
-                PCWSTR(t.as_ptr()),
+                PCWSTR(tw.as_ptr()),
                 WINDOW_STYLE(style) | WS_CHILD | WS_VISIBLE,
                 s(x), s(y), s(cw), s(ch),
                 Some(hwnd),
@@ -447,6 +595,7 @@ fn main() {
             )
             .unwrap_or_default();
             SendMessageW(hw, WM_SETFONT, Some(WPARAM(font.0 as usize)), Some(LPARAM(1)));
+            theme_control(hw, class);
             hw
         }
     };
@@ -459,7 +608,8 @@ fn main() {
     } else {
         cfg.text.clone()
     };
-    mk("STATIC", &text, 0, 0, 62, 16, 410, 48, 201);
+    let body = mk("STATIC", "", 0, 0, 62, 16, 410, 48, 201);
+    set_text(body, &wrap_lines(t(&text), font, s(410) - 4));
     mk("STATIC", "Destination folder", 0, 0, 16, 74, 300, 18, 202);
     let dest = mk("EDIT", &default_dest.to_string_lossy(), (WS_BORDER | WS_TABSTOP).0 | ES_AUTOHSCROLL as u32, WS_EX_CLIENTEDGE.0, 16, 94, 364, 24, ID_DEST);
     let browse = mk("BUTTON", "B&rowse...", WS_TABSTOP.0 | BS_PUSHBUTTON as u32, 0, 388, 93, 88, 26, ID_BROWSE);
@@ -477,6 +627,13 @@ fn main() {
     let bar = mk(&pcls, "", 0, 0, 16, y + 22, 460, 18, ID_PROGRESS);
     unsafe {
         SendMessageW(bar, PBM_SETRANGE32, Some(WPARAM(0)), Some(LPARAM(100)));
+        if DARK.load(Ordering::Relaxed) {
+            // The themed progress bar has no dark version: draw it classic, in dark colours.
+            let empty = wide("");
+            let _ = windows::Win32::UI::Controls::SetWindowTheme(bar, PCWSTR(empty.as_ptr()), PCWSTR(empty.as_ptr()));
+            SendMessageW(bar, 0x2001 /* PBM_SETBKCOLOR */, None, Some(LPARAM(DARK_FIELD as isize)));
+            SendMessageW(bar, 0x0409 /* PBM_SETBARCOLOR */, None, Some(LPARAM(0x00D47800)));
+        }
     }
     let ok_label = if cfg.setup.is_empty() { "&Extract" } else { "&Install" };
     let ok = mk("BUTTON", ok_label, WS_TABSTOP.0 | BS_DEFPUSHBUTTON as u32, 0, 296, y + 54, 88, 28, 1);

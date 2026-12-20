@@ -49,6 +49,12 @@ pub const IDM_SETTINGS: u16 = 1404;
 pub const IDM_VIEW_DETAILS: u16 = 1405;
 pub const IDM_VIEW_LIST: u16 = 1406;
 pub const IDM_GRID_LINES: u16 = 1407;
+pub const IDM_THEME_SYSTEM: u16 = 1410;
+pub const IDM_THEME_LIGHT: u16 = 1411;
+pub const IDM_THEME_DARK: u16 = 1412;
+pub const IDM_LANG_AUTO: u16 = 1415;
+pub const IDM_LANG_EN: u16 = 1416;
+pub const IDM_LANG_HE: u16 = 1417;
 
 // Favorites
 pub const IDM_FAV_ADD: u16 = 1451;

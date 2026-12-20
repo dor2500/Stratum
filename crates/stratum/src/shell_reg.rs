@@ -39,6 +39,7 @@ fn set_str(hkey: HKEY, name: Option<&str>, value: &str) {
 }
 
 fn add_verb(root_sub: &str, exe: &str, id: &str, label: &str, arg: &str) {
+    let label = crate::i18n::t(label);
     let key_path = to_wide(&format!(r"{root_sub}\shell\{id}"));
     let mut hkey = HKEY::default();
     unsafe {
