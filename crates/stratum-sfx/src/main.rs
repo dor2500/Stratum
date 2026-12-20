@@ -273,12 +273,51 @@ fn extract_all(job: &Job, mut on_progress: impl FnMut(u32, &str)) -> Result<(), 
             let _ = fs::remove_file(&tmp);
             return Err(format!("{ename}: {e}"));
         }
-        let _ = fs::remove_file(&target);
-        fs::rename(&tmp, &target).map_err(|e| format!("{}: {e}", target.display()))?;
+        replace_file(&tmp, &target).map_err(|e| {
+            let _ = fs::remove_file(&tmp);
+            format!("{}: {e}", target.display())
+        })?;
         done += entry.size();
     }
     on_progress(100, "");
     Ok(())
+}
+
+/// Moves `tmp` over `target`. A program or DLL that is running (Stratum itself, or
+/// the Explorer extension) cannot be deleted, but it can be renamed: move it aside
+/// to `<name>.old` and put the new file in its place.
+fn replace_file(tmp: &Path, target: &Path) -> io::Result<()> {
+    let _ = fs::remove_file(target);
+    if fs::rename(tmp, target).is_ok() {
+        return Ok(());
+    }
+    if target.exists() {
+        let mut old = target.with_extension(format!("{}.old", target.extension().and_then(|e| e.to_str()).unwrap_or("")));
+        let mut n = 1;
+        while old.exists() && fs::remove_file(&old).is_err() {
+            n += 1;
+            old = target.with_extension(format!("old{n}"));
+        }
+        fs::rename(target, &old)?;
+    }
+    fs::rename(tmp, target)
+}
+
+/// Deletes `*.old` files left by an earlier update, once nothing uses them.
+fn remove_old_files(dir: &Path) {
+    let Ok(rd) = fs::read_dir(dir) else { return };
+    for e in rd.flatten() {
+        let name = e.file_name().to_string_lossy().to_ascii_lowercase();
+        let ext = name.rsplit('.').next().unwrap_or("");
+        if ext == "old" || (ext.starts_with("old") && ext[3..].chars().all(|c| c.is_ascii_digit()) && ext.len() > 3) {
+            let _ = fs::remove_file(e.path());
+        }
+    }
+}
+
+/// `/S` (or `-s`, `/silent`) on the command line: extract and run setup without a window.
+fn silent_switch() -> bool {
+    std::env::args().skip(1).any(|a| matches!(a.to_ascii_lowercase().as_str(), "/s" | "-s" | "/silent" | "--silent"))
 }
 
 fn run_setup(dest: &Path, setup: &str) {
@@ -506,7 +545,8 @@ fn main() {
         cfg.title = format!("{name} - Stratum {}", t("self-extracting archive"));
     }
 
-    if cfg.silent && !encrypted {
+    remove_old_files(&default_dest);
+    if (cfg.silent || silent_switch()) && !encrypted {
         let job = Job { exe: exe.clone(), dest: default_dest.clone(), password: None, cancel: Arc::new(AtomicBool::new(false)) };
         match extract_all(&job, |_, _| {}) {
             Ok(()) => run_setup(&default_dest, &cfg.setup),

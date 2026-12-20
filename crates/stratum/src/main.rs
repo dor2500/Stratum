@@ -10,6 +10,7 @@ mod shell_reg;
 mod shellops;
 mod theme;
 mod tooldlg;
+mod update;
 
 use std::collections::VecDeque;
 use std::ffi::c_void;
@@ -153,6 +154,7 @@ struct AppState {
     batch: VecDeque<BatchItem>,
     batch_mode: bool,
     dragging: bool,
+    update_busy: bool,
 }
 
 // ============================================================================
@@ -273,6 +275,14 @@ fn main() {
 
     state.layout();
     handle_startup(&mut state, &args);
+    if !batch_mode && state.settings.auto_update {
+        let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        if now.saturating_sub(state.settings.update_checked) >= 24 * 3600 {
+            state.settings.update_checked = now;
+            state.update_busy = true;
+            update::check(hwnd, update::AUTO);
+        }
+    }
 
     let accel = build_accelerators();
     unsafe {
@@ -527,6 +537,7 @@ fn build_menu_bar(settings: &AppSettings) -> HMENU {
         let help = CreatePopupMenu().unwrap();
         add_menu_item(help, IDM_HELP, "&Help topics\tF1");
         add_menu_item(help, IDM_HOMEPAGE, "Stratum &home page");
+        add_menu_item(help, IDM_CHECK_UPDATES, "Check for &updates...");
         add_menu_sep(help);
         add_menu_item(help, IDM_ABOUT, "&About Stratum...");
         add_popup(bar, help, "&Help");
@@ -690,6 +701,7 @@ fn init_ui(hwnd: HWND, hinst: HINSTANCE, settings: AppSettings) -> AppState {
         batch: VecDeque::new(),
         batch_mode: false,
         dragging: false,
+        update_busy: false,
     };
     state.apply_list_style();
     state.fill_history();
@@ -781,6 +793,11 @@ unsafe extern "system" fn main_wnd_proc(hwnd: HWND, msg: u32, wparam: WPARAM, lp
             if state.handle_command(id) {
                 return LRESULT(0);
             }
+        }
+        WM_APP_UPDATE => {
+            let outcome = *Box::from_raw(lparam.0 as *mut update::Outcome);
+            state.on_update(wparam.0, outcome);
+            return LRESULT(0);
         }
         WM_APP_ADDR_ENTER => {
             let target = if wparam.0 == 1 { *Box::from_raw(lparam.0 as *mut String) } else { get_text(state.addr_edit) };
@@ -1118,6 +1135,7 @@ impl AppState {
             }
             IDM_HELP => open_url(HELP_URL),
             IDM_HOMEPAGE => open_url(HOME_URL),
+            IDM_CHECK_UPDATES => self.cmd_check_updates(),
             IDM_ABOUT => tooldlg::about(self.hwnd, self.icons.app_large),
             id if (IDM_RECENT_BASE..IDM_RECENT_BASE + 8).contains(&id) => {
                 if let Some(p) = self.settings.recent.get((id - IDM_RECENT_BASE) as usize).cloned() {
@@ -2765,6 +2783,73 @@ impl AppState {
         }
     }
 
+    fn cmd_check_updates(&mut self) {
+        if self.update_busy {
+            return;
+        }
+        self.update_busy = true;
+        self.set_status_text(i18n::t("Checking for updates..."));
+        update::check(self.hwnd, update::MANUAL);
+    }
+
+    fn set_status_text(&self, text: &str) {
+        let w = to_wide(text);
+        unsafe {
+            SendMessageW(self.statusbar, SB_SETTEXTW, Some(WPARAM(1)), Some(LPARAM(w.as_ptr() as isize)));
+        }
+    }
+
+    fn on_update(&mut self, kind: usize, outcome: update::Outcome) {
+        use update::Outcome;
+        let title = "Stratum updates";
+        match outcome {
+            Outcome::Newer { version, setup_url } => {
+                self.update_status();
+                let current = env!("CARGO_PKG_VERSION");
+                if update::is_installed() {
+                    let ask = trf!("Stratum {} is available. You have version {}.\n\nDownload and install it now? Stratum will close while the update is installed.", version, current);
+                    if msg_confirm(self.hwnd, title, &ask) {
+                        self.set_status_text(&trf!("Downloading Stratum {}...", version));
+                        update::download(self.hwnd, version, setup_url);
+                        return;
+                    }
+                } else {
+                    let ask = trf!("Stratum {} is available. You have version {}.\n\nThis copy of Stratum is portable. Open the download page?", version, current);
+                    if msg_confirm(self.hwnd, title, &ask) {
+                        open_url(update::RELEASES_URL);
+                    }
+                }
+                self.update_busy = false;
+            }
+            Outcome::Current => {
+                self.update_busy = false;
+                self.update_status();
+                if kind == update::MANUAL {
+                    msg_info(self.hwnd, title, &trf!("You have the latest version of Stratum ({}).", env!("CARGO_PKG_VERSION")));
+                }
+            }
+            Outcome::Downloaded { path, .. } => {
+                self.update_busy = false;
+                self.update_status();
+                if std::process::Command::new(&path).spawn().is_ok() {
+                    unsafe {
+                        let _ = PostMessageW(Some(self.hwnd), WM_CLOSE, WPARAM(0), LPARAM(0));
+                    }
+                } else {
+                    msg_err(self.hwnd, title, &trf!("Could not start the installer:\n{}", path.display()));
+                }
+            }
+            Outcome::Failed(e) => {
+                self.update_busy = false;
+                self.update_status();
+                if kind != update::AUTO {
+                    let what = if kind == update::DOWNLOAD { "Could not download the update." } else { "Could not check for updates." };
+                    msg_err(self.hwnd, title, &format!("{}\n\n{}", i18n::t(what), i18n::t(&e)));
+                }
+            }
+        }
+    }
+
     fn cmd_settings(&mut self) {
         let cur = tooldlg::SettingsData {
             assoc: tooldlg::ASSOC_EXTS.iter().map(|e| shellops::is_associated(e)).collect(),
@@ -2776,6 +2861,7 @@ impl AppState {
             default_level: self.settings.default_level,
             theme: self.settings.theme,
             language: self.settings.language,
+            auto_update: self.settings.auto_update,
         };
         let Some(new) = tooldlg::settings_dialog(self.hwnd, &cur) else { return };
         let on: Vec<&str> = tooldlg::ASSOC_EXTS.iter().zip(&new.assoc).zip(&cur.assoc).filter(|((_, n), c)| **n && !**c).map(|((e, _), _)| *e).collect();
@@ -2794,6 +2880,7 @@ impl AppState {
         self.settings.default_format = new.default_format;
         self.settings.default_level = new.default_level;
         self.settings.grid_lines = new.grid_lines;
+        self.settings.auto_update = new.auto_update;
         if self.settings.show_tree != new.show_tree {
             self.settings.show_tree = new.show_tree;
             self.layout();

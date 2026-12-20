@@ -936,7 +936,7 @@ checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
 
 [[package]]
 name = "stratum"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "chrono",
  "embed-resource",
@@ -948,7 +948,7 @@ dependencies = [
 
 [[package]]
 name = "stratum-core"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "bzip2",
  "chrono",
@@ -965,7 +965,7 @@ dependencies = [
 
 [[package]]
 name = "stratum-sfx"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "embed-resource",
  "flate2",
@@ -975,7 +975,7 @@ dependencies = [
 
 [[package]]
 name = "stratum-shellext"
-version = "1.1.0"
+version = "1.2.0"
 dependencies = [
  "windows",
  "windows-core 0.101.0",

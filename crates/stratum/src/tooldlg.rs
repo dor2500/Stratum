@@ -412,6 +412,7 @@ pub struct SettingsData {
     pub default_level: usize,
     pub theme: usize,
     pub language: usize,
+    pub auto_update: bool,
 }
 
 pub fn settings_dialog(parent: HWND, cur: &SettingsData) -> Option<SettingsData> {
@@ -425,6 +426,7 @@ pub fn settings_dialog(parent: HWND, cur: &SettingsData) -> Option<SettingsData>
         lvl: HWND,
         theme: HWND,
         lang: HWND,
+        upd: HWND,
         done: bool,
         out: Rc<RefCell<Option<SettingsData>>>,
     }
@@ -435,6 +437,7 @@ pub fn settings_dialog(parent: HWND, cur: &SettingsData) -> Option<SettingsData>
                     *self.out.borrow_mut() = Some(SettingsData {
                         theme: combo_sel(self.theme),
                         language: combo_sel(self.lang),
+                        auto_update: checked(self.upd),
                         assoc: self.assoc.iter().map(|&h| checked(h)).collect(),
                         shell_menu: checked(self.shell),
                         show_tree: checked(self.tree),
@@ -478,7 +481,7 @@ pub fn settings_dialog(parent: HWND, cur: &SettingsData) -> Option<SettingsData>
     let out = Rc::new(RefCell::new(None));
     let o = out.clone();
     let cur = cur.clone();
-    run_modal(parent, "Settings", 560, 500, |h, f| {
+    run_modal(parent, "Settings", 560, 530, |h, f| {
         ctrl(h, "BUTTON", "Associate Stratum with", GRP, 0, 14, 10, 300, 170, 100, f);
         let mut assoc = Vec::new();
         for (i, ext) in ASSOC_EXTS.iter().enumerate() {
@@ -494,7 +497,7 @@ pub fn settings_dialog(parent: HWND, cur: &SettingsData) -> Option<SettingsData>
         set_checked(shell, cur.shell_menu);
         ctrl(h, "STATIC", "Adds Open, Extract files, Extract Here, Extract to <folder> and Add to archive to the Explorer right-click menu.", 0, 0, 340, 80, 185, 90, 102, f);
 
-        ctrl(h, "BUTTON", "Interface", GRP, 0, 14, 190, 522, 100, 103, f);
+        ctrl(h, "BUTTON", "Interface", GRP, 0, 14, 190, 522, 130, 103, f);
         let tree = ctrl(h, "BUTTON", "Show folder tree", CHK, 0, 28, 214, 180, 22, 133, f);
         set_checked(tree, cur.show_tree);
         let grid = ctrl(h, "BUTTON", "Show grid lines in file list", CHK, 0, 230, 214, 290, 22, 134, f);
@@ -506,24 +509,27 @@ pub fn settings_dialog(parent: HWND, cur: &SettingsData) -> Option<SettingsData>
         let lang = ctrl(h, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 324, 248, 196, 200, 139, f);
         combo_fill(lang, &["Automatic", "English", "עברית"], cur.language);
 
-        ctrl(h, "BUTTON", "Compression defaults", GRP, 0, 14, 300, 522, 64, 104, f);
-        ctrl(h, "STATIC", "Format", 0, 0, 28, 328, 76, 18, 105, f);
-        let fmt = ctrl(h, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 106, 324, 134, 200, 135, f);
+        let upd = ctrl(h, "BUTTON", "Check for updates automatically", CHK, 0, 28, 284, 400, 22, 141, f);
+        set_checked(upd, cur.auto_update);
+
+        ctrl(h, "BUTTON", "Compression defaults", GRP, 0, 14, 330, 522, 64, 104, f);
+        ctrl(h, "STATIC", "Format", 0, 0, 28, 358, 76, 18, 105, f);
+        let fmt = ctrl(h, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 106, 354, 134, 200, 135, f);
         let names: Vec<&str> = CreateFormat::ALL.iter().map(|c| c.display_name()).collect();
         combo_fill(fmt, &names, cur.default_format);
-        ctrl(h, "STATIC", "Method", 0, 0, 262, 328, 60, 18, 106, f);
-        let lvl = ctrl(h, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 324, 324, 196, 200, 136, f);
+        ctrl(h, "STATIC", "Method", 0, 0, 262, 358, 60, 18, 106, f);
+        let lvl = ctrl(h, "COMBOBOX", "", CBS_DROPDOWNLIST as u32 | WS_TABSTOP.0 | WS_VSCROLL.0, 0, 324, 354, 196, 200, 136, f);
         let lnames: Vec<&str> = Level::ALL.iter().map(|l| l.display_name()).collect();
         combo_fill(lvl, &lnames, cur.default_level);
 
-        ctrl(h, "BUTTON", "Paths", GRP, 0, 14, 374, 522, 64, 107, f);
-        ctrl(h, "STATIC", "Extract to", 0, 0, 28, 402, 70, 18, 108, f);
-        let path = ctrl(h, "EDIT", &cur.extract_path, EDIT, 0, 100, 398, 330, 24, 137, f);
-        ctrl(h, "BUTTON", "Browse...", BTN, 0, 438, 397, 84, 26, 140, f);
+        ctrl(h, "BUTTON", "Paths", GRP, 0, 14, 404, 522, 64, 107, f);
+        ctrl(h, "STATIC", "Extract to", 0, 0, 28, 432, 70, 18, 108, f);
+        let path = ctrl(h, "EDIT", &cur.extract_path, EDIT, 0, 100, 428, 330, 24, 137, f);
+        ctrl(h, "BUTTON", "Browse...", BTN, 0, 438, 427, 84, 26, 140, f);
 
-        ctrl(h, "BUTTON", "OK", DEF, 0, 366, 450, 80, 26, 1, f);
-        ctrl(h, "BUTTON", "Cancel", BTN, 0, 456, 450, 80, 26, 2, f);
-        Box::new(S { assoc, shell, tree, grid, path, fmt, lvl, theme, lang, done: false, out: o })
+        ctrl(h, "BUTTON", "OK", DEF, 0, 366, 480, 80, 26, 1, f);
+        ctrl(h, "BUTTON", "Cancel", BTN, 0, 456, 480, 80, 26, 2, f);
+        Box::new(S { assoc, shell, tree, grid, path, fmt, lvl, theme, lang, upd, done: false, out: o })
     });
     let r = out.borrow_mut().take();
     r
@@ -801,11 +807,25 @@ pub fn organize_list(parent: HWND, title: &str, items: &[String]) -> Option<Vec<
 
 pub fn about(parent: HWND, icon: HICON) {
     struct S {
+        parent: HWND,
         done: bool,
     }
     impl ModalHandler for S {
         fn on_command(&mut self, _h: HWND, id: u16, _c: u16) -> bool {
             if id == 1 || id == 2 {
+                self.done = true;
+                return true;
+            }
+            if id == 106 {
+                // Checked by the main window once this dialog is closed.
+                unsafe {
+                    let _ = windows::Win32::UI::WindowsAndMessaging::PostMessageW(
+                        Some(self.parent),
+                        windows::Win32::UI::WindowsAndMessaging::WM_COMMAND,
+                        WPARAM(crate::ids::IDM_CHECK_UPDATES as usize),
+                        LPARAM(0),
+                    );
+                }
                 self.done = true;
                 return true;
             }
@@ -830,7 +850,8 @@ pub fn about(parent: HWND, icon: HICON) {
         ctrl(h, "STATIC", &crate::trf!("Version {}  (64-bit)", env!("CARGO_PKG_VERSION")), 0, 0, 88, 52, 330, 18, 102, f);
         ctrl(h, "STATIC", "A fast archive manager for Windows, written in Rust.\r\n\r\nCreates ZIP, 7Z, TAR, TAR.GZ and TAR.XZ archives and self-extracting .exe files. Opens and extracts RAR / RAR5, 7Z, ZIP, TAR, GZ, BZ2, XZ and split volumes.\r\n\r\nFree software under the MIT licence.", 0, 0, 88, 80, 350, 128, 103, f);
         ctrl(h, "BUTTON", "&Home page", BTN, 0, 88, 216, 100, 26, 105, f);
+        ctrl(h, "BUTTON", "Check for &updates", BTN, 0, 196, 216, 140, 26, 106, f);
         ctrl(h, "BUTTON", "OK", DEF, 0, 350, 216, 86, 26, 1, f);
-        Box::new(S { done: false })
+        Box::new(S { parent, done: false })
     });
 }

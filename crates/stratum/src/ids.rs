@@ -65,6 +65,7 @@ pub const IDM_FAV_BASE: u16 = 1460; // .. 1523
 pub const IDM_ABOUT: u16 = 1501;
 pub const IDM_HELP: u16 = 1502;
 pub const IDM_HOMEPAGE: u16 = 1503;
+pub const IDM_CHECK_UPDATES: u16 = 1504;
 
 pub const IDM_DRIVE_BASE: u16 = 1700; // .. 1725
 
@@ -82,3 +83,4 @@ pub const WM_APP_JOB_PROGRESS: u32 = 0x8001; // wParam = percent (0..100), lPara
 pub const WM_APP_JOB_DONE: u32 = 0x8002; // lParam = *mut JobOutcome
 pub const WM_APP_ASK_REPLACE: u32 = 0x8003; // lParam = *mut ReplacePrompt
 pub const WM_APP_ADDR_ENTER: u32 = 0x8004;
+pub const WM_APP_UPDATE: u32 = 0x8005; // wParam = 1 if the user asked, lParam = *mut update::Outcome

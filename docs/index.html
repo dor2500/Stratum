@@ -56,6 +56,13 @@ h1 span{white-space:nowrap;background:linear-gradient(90deg,var(--teal),var(--bl
 .btn small{font-weight:400;color:var(--mut);font-size:12.5px}
 .btn.main small{color:#0B4A42}
 .btn svg{width:18px;height:18px;flex:none}
+.cmd{display:flex;align-items:center;gap:10px;max-width:640px;margin:18px 0 0;padding:8px 8px 8px 14px;background:#0A0C10;border:1px solid var(--line);border-radius:11px;direction:ltr;text-align:left}
+.cmd .ps{color:var(--teal);font:600 13px "Cascadia Code",Consolas,monospace;flex:none}
+.cmd .line{flex:1;min-width:0;overflow-x:auto;white-space:nowrap;font:14px "Cascadia Code",Consolas,monospace;color:var(--txt);scrollbar-width:thin}
+.cmd button{flex:none;padding:7px 14px;border-radius:8px;border:1px solid var(--line);background:var(--card);color:var(--txt);font:600 13px inherit;cursor:pointer;font-family:inherit}
+.cmd button:hover{border-color:var(--teal)}
+.cmd button.ok{background:var(--teal);border-color:var(--teal);color:#06231F}
+.cmdnote{margin-top:8px;font-size:13px;color:var(--mut)}
 .note{font-size:13.5px;color:var(--mut);margin:12px 2px 0}
 
 .shot{margin-top:44px;border-radius:14px;border:1px solid var(--line);overflow:hidden;box-shadow:0 30px 80px -20px rgba(0,0,0,.75)}
@@ -123,7 +130,7 @@ footer .sp{margin-inline-start:auto}
 
 <header>
   <div class="wrap nav">
-    <a class="brand" href="#top"><img src="icon.png" alt=""><span>Stratum</span><span class="ver">1.1.0</span></a>
+    <a class="brand" href="#top"><img src="icon.png" alt=""><span>Stratum</span><span class="ver">1.2.0</span></a>
     <nav class="links">
       <a href="#features" data-en="Features">יכולות</a>
       <a href="#screens" data-en="Screenshots">צילומי מסך</a>
@@ -142,10 +149,12 @@ footer .sp{margin-inline-start:auto}
     <h1 data-en="The classic archive manager, <span>rebuilt in Rust</span>">מנהל הארכיונים הקלאסי, <span>נבנה מחדש ב-Rust</span></h1>
     <p class="lead" data-en="Stratum creates and opens ZIP, 7Z, RAR, TAR and self-extracting archives, with the familiar window of menu bar, big toolbar and file list. Native Windows code, in Hebrew and English, light and dark.">‏Stratum יוצר ופותח ארכיוני ZIP, ‏7Z, ‏RAR, ‏TAR וארכיונים שמחלצים את עצמם, בחלון המוכר: תפריט, סרגל כלים גדול ורשימת קבצים. קוד Windows מקורי, בעברית ובאנגלית, בהיר וכהה.</p>
     <div class="btns">
-      <a class="btn main" href="https://github.com/dor2500/Stratum/releases/download/v1.1.0/Stratum-1.1.0-setup.exe"><svg><use href="#i-dl"/></svg><span data-en="Download installer">הורדת התקנה</span><small data-en="4 MB, no admin rights"><bdi dir="ltr">4 MB</bdi>, בלי הרשאות מנהל</small></a>
-      <a class="btn" href="https://github.com/dor2500/Stratum/releases/download/v1.1.0/Stratum-1.1.0-portable.zip"><svg><use href="#i-dl"/></svg><span data-en="Portable ZIP">ZIP נייד</span></a>
+      <a class="btn main" href="https://github.com/dor2500/Stratum/releases/download/v1.2.0/Stratum-1.2.0-setup.exe"><svg><use href="#i-dl"/></svg><span data-en="Download installer">הורדת התקנה</span><small data-en="4 MB, no admin rights"><bdi dir="ltr">4 MB</bdi>, בלי הרשאות מנהל</small></a>
+      <a class="btn" href="https://github.com/dor2500/Stratum/releases/download/v1.2.0/Stratum-1.2.0-portable.zip"><svg><use href="#i-dl"/></svg><span data-en="Portable ZIP">ZIP נייד</span></a>
       <a class="btn" href="https://github.com/dor2500/Stratum"><svg><use href="#i-gh"/></svg><span data-en="Source code">קוד המקור</span></a>
     </div>
+    <div class="cmd"><span class="ps">PS&gt;</span><span class="line" id="iexCmd">irm https://dor2500.github.io/Stratum/install.ps1 | iex</span><button type="button" id="copyBtn" data-en="Copy">העתק</button></div>
+    <p class="cmdnote" data-en="Or install from PowerShell with one command. It downloads the latest release, checks its SHA-256 and installs it.">או התקנה מ-PowerShell בפקודה אחת: היא מורידה את הגרסה האחרונה, בודקת את ה-SHA-256 שלה ומתקינה.</p>
     <p class="note" data-en="Windows 10 or 11, 64-bit. Free and open source (MIT).">Windows 10 או 11, 64 סיביות. חינמי וקוד פתוח (MIT).</p>
     <div class="shot"><img id="heroShot" src="screenshot-he-dark.png" data-en-src="screenshot-en-dark.png" width="1778" height="1189" alt="Stratum"></div>
     <div class="stats">
@@ -178,12 +187,20 @@ footer .sp{margin-inline-start:auto}
 <section id="start">
   <div class="wrap">
     <h2 data-en="Get started">איך מתחילים</h2>
-    <p class="sub" data-en="Two ways to get it. Both are the same program.">שתי דרכים לקבל אותו. בשתיהן זו אותה תוכנה.</p>
+    <p class="sub" data-en="Three ways to get it. All are the same program.">שלוש דרכים לקבל אותו. בכולן זו אותה תוכנה.</p>
+    <div class="box" style="margin-bottom:18px">
+      <h3 data-en="One command in PowerShell">פקודה אחת ב-PowerShell</h3>
+      <ol>
+        <li data-en="Open <b>PowerShell</b> (Start, type <i>PowerShell</i>). No admin rights needed.">פותחים <b>PowerShell</b> (התחל, מקלידים <i>PowerShell</i>). לא צריך הרשאות מנהל.</li>
+        <li data-en="Paste <code>irm https://dor2500.github.io/Stratum/install.ps1 | iex</code> and press Enter.">מדביקים <code>irm https://dor2500.github.io/Stratum/install.ps1 | iex</code> ולוחצים Enter.</li>
+        <li data-en="Stratum is installed and opens. Running the same command later updates it to the latest version.">‏Stratum מותקן ונפתח. הרצה של אותה פקודה בהמשך מעדכנת אותו לגרסה האחרונה.</li>
+      </ol>
+    </div>
     <div class="two">
       <div class="box">
         <h3 data-en="Installer">התקנה</h3>
         <ol>
-          <li data-en="Download <b>Stratum-1.1.0-setup.exe</b> and run it.">מורידים את <b>Stratum-1.1.0-setup.exe</b> ומפעילים.</li>
+          <li data-en="Download <b>Stratum-1.2.0-setup.exe</b> and run it.">מורידים את <b>Stratum-1.2.0-setup.exe</b> ומפעילים.</li>
           <li data-en="Press <b>Install</b>. It installs for your user account only, into <code>%LOCALAPPDATA%\Programs\Stratum</code>.">לוחצים <b>התקן</b>. ההתקנה היא למשתמש שלך בלבד, לתיקייה <code>%LOCALAPPDATA%\Programs\Stratum</code>.</li>
           <li data-en="Right-click any archive in Explorer: <b>Open with Stratum</b>, <b>Extract Here</b>, <b>Extract to folder</b>.">לוחצים קליק ימני על ארכיון ב-Explorer: <b>פתח באמצעות Stratum</b>, <b>חלץ לכאן</b>, <b>חלץ לתיקייה</b>.</li>
           <li data-en="To remove it: <i>Settings &gt; Apps &gt; Installed apps &gt; Stratum</i>.">להסרה: <i>הגדרות &gt; אפליקציות &gt; אפליקציות מותקנות &gt; Stratum</i>.</li>
@@ -192,7 +209,7 @@ footer .sp{margin-inline-start:auto}
       <div class="box">
         <h3 data-en="Portable">נייד</h3>
         <ol>
-          <li data-en="Download <b>Stratum-1.1.0-portable.zip</b>.">מורידים את <b>Stratum-1.1.0-portable.zip</b>.</li>
+          <li data-en="Download <b>Stratum-1.2.0-portable.zip</b>.">מורידים את <b>Stratum-1.2.0-portable.zip</b>.</li>
           <li data-en="Unzip it anywhere, a USB stick too.">פורסים אותו לאן שרוצים, גם לדיסק און קי.</li>
           <li data-en="Run <b>Stratum.exe</b>. Nothing is installed; settings are kept in <code>%APPDATA%\Stratum</code>.">מפעילים את <b>Stratum.exe</b>. שום דבר לא מותקן; ההגדרות נשמרות ב-<code>%APPDATA%\Stratum</code>.</li>
           <li data-en="Language and theme: <i>Options &gt; Language</i> and <i>Options &gt; Theme</i>.">שפה ועיצוב: <i>אפשרויות &gt; שפה</i> ו-<i>אפשרויות &gt; ערכת נושא</i>.</li>
@@ -224,7 +241,7 @@ footer .sp{margin-inline-start:auto}
 
 <footer>
   <div class="wrap">
-    <span>Stratum 1.1.0</span>
+    <span>Stratum 1.2.0</span>
     <a href="https://github.com/dor2500/Stratum/releases" data-en="All releases">כל הגרסאות</a>
     <a href="https://github.com/dor2500/Stratum/blob/main/LICENSE" data-en="Licence (MIT)">רישיון (MIT)</a>
     <a href="https://github.com/dor2500/Stratum/issues" data-en="Report a problem">דיווח על בעיה</a>
@@ -278,6 +295,7 @@ const KEYS = [
   ['Alt+I','מידע על הארכיון','Archive information'],['Ctrl+T','עץ תיקיות','Folder tree']
 ];
 const FAQ = [
+  ['איך מעדכנים?','How do I update?','בתפריט עזרה > "בדוק עדכונים". ‏Stratum גם בודק לבד פעם ביום (אפשר לכבות בהגדרות), ואם יש גרסה חדשה הוא מוריד ומתקין אותה. אפשר גם להריץ שוב את פקודת ה-PowerShell.','Help > Check for updates. Stratum also checks by itself once a day (you can turn this off in Settings), and when there is a new version it downloads and installs it. You can also run the PowerShell command again.'],
   ['האם אפשר ליצור ארכיוני RAR?','Can it create RAR archives?','לא. אפשר לפתוח ולחלץ RAR ו-RAR5, אבל פורמט RAR סגור והרישיון שלו לא מתיר לתוכנות אחרות ליצור אותו. ‏7Z ו-ZIP דוחסים טוב באותה מידה.','No. It opens and extracts RAR and RAR5, but the RAR format is closed and its licence does not allow other programs to create it. 7Z and ZIP compress just as well.'],
   ['Windows מזהיר כשאני מפעיל את ההתקנה','Windows warns me when I run the installer','הקבצים עדיין לא חתומים דיגיטלית, ולכן SmartScreen עלול להציג אזהרה. לוחצים "מידע נוסף" ואז "הפעל בכל זאת". הקוד כולו פתוח ב-GitHub.','The files are not digitally signed yet, so SmartScreen may show a warning. Press "More info" and then "Run anyway". All of the code is open on GitHub.'],
   ['איך מחליפים שפה או עיצוב?','How do I change the language or theme?','בתפריט אפשרויות: "שפה" (אוטומטית לפי Windows, English או עברית) ו"ערכת נושא" (לפי Windows, בהיר או כהה). העיצוב מתחלף מיד; שינוי שפה מפעיל את התוכנה מחדש.','In the Options menu: Language (automatic from Windows, English or Hebrew) and Theme (Windows, light or dark). The theme changes at once; a language change restarts the program.'],
@@ -352,6 +370,13 @@ function applyLang(){
   document.title = he() ? 'Stratum – מנהל ארכיונים מהיר ל-Windows' : 'Stratum – a fast archive manager for Windows';
   buildFeatures(); buildTabs(); showShot(); buildKeys(); buildFaq();
 }
+document.getElementById('copyBtn').onclick = async () => {
+  const b = document.getElementById('copyBtn');
+  try { await navigator.clipboard.writeText(document.getElementById('iexCmd').textContent); }
+  catch { const r = document.createRange(); r.selectNodeContents(document.getElementById('iexCmd')); getSelection().removeAllRanges(); getSelection().addRange(r); return; }
+  b.textContent = he() ? 'הועתק' : 'Copied'; b.classList.add('ok');
+  setTimeout(() => { b.textContent = he() ? 'העתק' : 'Copy'; b.classList.remove('ok'); }, 1600);
+};
 document.getElementById('langBtn').onclick = () => {
   lang = he() ? 'en' : 'he';
   localStorage.setItem('st-lang', lang);

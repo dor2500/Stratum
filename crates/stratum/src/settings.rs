@@ -29,6 +29,10 @@ pub struct AppSettings {
     pub theme: usize,
     /// 0 = Windows display language, 1 = English, 2 = Hebrew (see `i18n`).
     pub language: usize,
+    /// Look for a newer release on GitHub at most once a day.
+    pub auto_update: bool,
+    /// Unix time of the last automatic update check.
+    pub update_checked: u64,
 }
 
 impl Default for AppSettings {
@@ -53,6 +57,8 @@ impl Default for AppSettings {
             maximized: false,
             theme: 0,
             language: 0,
+            auto_update: true,
+            update_checked: 0,
         }
     }
 }
@@ -122,6 +128,12 @@ impl AppSettings {
         if let Some(v) = get("language").and_then(|v| v.parse::<usize>().ok()) {
             s.language = v.min(2);
         }
+        if let Some(v) = get("auto_update") {
+            s.auto_update = flag(v);
+        }
+        if let Some(v) = get("update_checked").and_then(|v| v.parse().ok()) {
+            s.update_checked = v;
+        }
         if let Some(v) = get("win_x").and_then(|x| x.parse().ok()) {
             s.win_x = v;
         }
@@ -180,6 +192,8 @@ impl AppSettings {
         out.push_str(&format!("default_level={}\n", self.default_level));
         out.push_str(&format!("theme={}\n", self.theme));
         out.push_str(&format!("language={}\n", self.language));
+        out.push_str(&format!("auto_update={}\n", b(self.auto_update)));
+        out.push_str(&format!("update_checked={}\n", self.update_checked));
         out.push_str(&format!("win_x={}\n", self.win_x));
         out.push_str(&format!("win_y={}\n", self.win_y));
         out.push_str(&format!("win_w={}\n", self.win_w));

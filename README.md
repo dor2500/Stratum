@@ -14,7 +14,15 @@
 
 ## Download
 
-Get these from the [Releases](https://github.com/dor2500/Stratum/releases/latest) page:
+The quickest way: paste this into PowerShell (no admin rights needed).
+
+```powershell
+irm https://dor2500.github.io/Stratum/install.ps1 | iex
+```
+
+It downloads the installer of the latest release, checks its SHA-256 against the one GitHub reports, and installs it silently ([install.ps1](docs/install.ps1)). Running it again updates Stratum.
+
+Or get these from the [Releases](https://github.com/dor2500/Stratum/releases/latest) page:
 
 | File | What it is |
 |---|---|
@@ -37,6 +45,7 @@ Windows 10 or 11, 64-bit.
 | **Explorer** | Right-click *Open with Stratum*, *Extract files…*, *Extract Here*, *Extract to "name\"*, *Add to archive…*; file associations you can turn on per type |
 | **Look** | Menu bar, large toolbar, address bar, folder tree, sortable file list with `..`, status bar; sharp at any DPI |
 | **Languages** | English and Hebrew. Hebrew mirrors the whole interface right to left. Stratum follows the Windows display language; change it in *Options > Language* |
+| **Updates** | *Help > Check for updates*, or automatically once a day (*Options > Settings*). An installed copy downloads the new installer and runs it; a portable copy opens the download page |
 | **Dark mode** | Light, dark, or following Windows (*Options > Theme*): menus, toolbar, lists, dialogs, title bars and the SFX window all switch |
 
 RAR archives can be opened and extracted but not created: the RAR format is proprietary and its licence does not allow other tools to create RAR files.
@@ -85,7 +94,7 @@ Stratum.exe --make-sfx in.zip out.exe [Title=…] [Text=…] [Title.he=…] [Tex
 Stratum.exe --uninstall                    remove Stratum's Explorer integration and files
 ```
 
-`Path=` may use environment variables, for example `Path=%LOCALAPPDATA%\MyApp`. `Setup=` runs a program from the extracted files when extraction finishes. `Title.he=` and `Text.he=` are shown instead of `Title=` and `Text=` on PCs whose Windows language is Hebrew. The SFX window follows that PC's language and light or dark setting.
+`Path=` may use environment variables, for example `Path=%LOCALAPPDATA%\MyApp`. `Setup=` runs a program from the extracted files when extraction finishes. `Title.he=` and `Text.he=` are shown instead of `Title=` and `Text=` on PCs whose Windows language is Hebrew. The SFX window follows that PC's language and light or dark setting. Run any SFX with `/S` to extract it (and run `Setup=`) without showing a window.
 
 ## Build
 
