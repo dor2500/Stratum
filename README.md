@@ -124,3 +124,7 @@ tools/                   icon generation script
 MIT, see [LICENSE](LICENSE). RAR extraction uses the freeware unRAR library through the [`unrar`](https://crates.io/crates/unrar) crate; its licence terms are summarised in the LICENSE file.
 
 Stratum is an independent project. It is not affiliated with or endorsed by RARLAB or WinRAR, and all icons are original artwork.
+
+## תנאי שימוש ופרטיות | Terms and Privacy
+
+[תנאי שימוש | Terms of Use](TERMS.md) · [מדיניות פרטיות | Privacy Policy](PRIVACY.md)
